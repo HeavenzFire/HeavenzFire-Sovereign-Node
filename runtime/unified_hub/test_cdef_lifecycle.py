@@ -26,8 +26,8 @@ class LifecycleTests(unittest.TestCase):
                          ("run-1", json.dumps(self.request)))
         self.con.execute("""CREATE TABLE cdef_workers(
             worker_id TEXT PRIMARY KEY, state TEXT NOT NULL, heartbeat_at INTEGER NOT NULL,
-            capabilities_json TEXT NOT NULL)""")
-        self.con.executemany("INSERT INTO cdef_workers VALUES(?,?,?,?)", [
+            capabilities_json TEXT NOT NULL, max_concurrency INTEGER NOT NULL)""")
+        self.con.executemany("INSERT INTO cdef_workers VALUES(?,?,?,?,?)", [
             ("worker-a", "ONLINE", 100, json.dumps([{"domain": "quantum", "operations": ["bell-ghz"]}])),
             ("worker-b", "ONLINE", 100, json.dumps([{"domain": "verification", "operations": ["verify"]}])),
             ("worker-c", "ONLINE", 100, json.dumps([{"domain": "classical", "operations": ["analyze"]}])),
@@ -54,6 +54,7 @@ class LifecycleTests(unittest.TestCase):
     def claim(self, worker_id, timestamp, task="prepare"):
         self.con.execute("UPDATE cdef_workers SET heartbeat_at=? WHERE worker_id=?",
                          (timestamp, worker_id))
+        self.con.commit()
         return claim_task(self.con, "run-1", task, worker_id, timestamp)
 
     def test_guardian_approval_is_required_before_claim(self):
@@ -73,6 +74,7 @@ class LifecycleTests(unittest.TestCase):
     def test_stale_worker_cannot_claim(self):
         self.approve()
         self.con.execute("UPDATE cdef_workers SET heartbeat_at=0 WHERE worker_id='worker-a'")
+        self.con.commit()
         with self.assertRaisesRegex(LifecycleError, "fresh heartbeat"):
             claim_task(self.con, "run-1", "prepare", "worker-a", 200)
 
@@ -108,6 +110,27 @@ class LifecycleTests(unittest.TestCase):
                                 "pass", {"method": "exact comparison", "passed": True}, 106)
         self.assertEqual(verified["status"], "completed")
         self.assertEqual(runtime_snapshot(self.con, "run-1")["tasks"][0]["status"], "completed")
+
+    def test_worker_global_concurrency_limit_applies_across_runs(self):
+        self.approve()
+        first = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        extra_request = {"tasks": [
+            {"task_id": "extra", "domain": "quantum", "operation": "bell-ghz",
+             "inputs": {}, "dependencies": [], "verification_profile": "exact"}
+        ]}
+        self.con.execute("INSERT INTO cdef_runs VALUES(?,?)",
+                         ("run-2", json.dumps(extra_request)))
+        initialize_run(self.con, "run-2", {"assignments": [
+            {"task_id": "extra", "worker_id": "worker-a", "state": "READY"}
+        ]}, 103)
+        record_decision(self.con, "run-2", extra_request["tasks"][0],
+                        {"worker_id": "worker-a"}, 103)
+        authorize_task(self.con, "run-2", "extra", "guardian-1",
+                       "approved second run", 104)
+        self.con.execute("UPDATE cdef_workers SET heartbeat_at=104 WHERE worker_id='worker-a'")
+        self.con.commit()
+        with self.assertRaisesRegex(LifecycleError, "global active-lease limit"):
+            claim_task(self.con, "run-2", "extra", "worker-a", 104)
 
     def test_expired_lease_retries_are_bounded(self):
         self.approve()

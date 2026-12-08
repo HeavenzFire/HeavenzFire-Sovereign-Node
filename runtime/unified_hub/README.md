@@ -119,9 +119,10 @@ auditable:
 
 A task is marked `completed` only after independent verification passes. The verifier must be a different registered ONLINE worker with a fresh heartbeat and an explicit `verification.verify` capability. Result submission must include a canonical-output SHA-256 `outputHash` and a provenance label (`emulated`, `simulated`, `analytical`, or `measured`); mismatched hashes and unknown provenance labels are rejected. The `measured` label additionally requires a structured measured value and unit, but is not itself proof of instrument authenticity. A dependent task cannot be claimed until every dependency is completed. Expired leases can be
 reclaimed up to three total attempts; exhaustion marks the task failed. Lease tokens
-are random, returned once, and stored only as SHA-256 hashes. Claim updates use a
-compare-and-swap state transition to prevent two workers from receiving the same
-lease. Output submission is idempotent for a repeated idempotency key.
+are random, returned once, and stored only as SHA-256 hashes. Claims run under a SQLite
+immediate write transaction, re-check Guardian policy and current worker capabilities,
+and enforce max_concurrency across all runs. Identical result retries are idempotent;
+reusing a key with different output or provenance is rejected.
 
 The audit log is hash-chained per run and runtime snapshots include `audit_chain_valid`, which recomputes the chain and detects edits, internal deletion, and reordering. Tail truncation cannot be proven without an external anchor, so this is tamper-evident rather than immutable storage.
 Guardian also applies a fail-closed operation allowlist, rejects model-output-to-command promotion, and requires measured evidence for energy claims. The human approval actor remains a caller-supplied API label, not yet a cryptographically authenticated identity or multi-party policy engine.

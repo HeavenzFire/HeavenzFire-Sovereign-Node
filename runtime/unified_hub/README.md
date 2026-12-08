@@ -124,6 +124,18 @@ auditable:
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/cancel (and POST /v1/cdef/tasks/{task_id}/cancel with `run_id` in the body) — cancel a non-terminal task and invalidate any active lease.
 - GET /v1/cdef/runs/{run_id}/runtime — inspect task states and the run's audit chain.
 
+## HFG-1 glyph dual storage for CDEF audit events
+
+CDEF audit events are stored in two representations within the same SQLite transaction:
+
+- Canonical JSON remains the authoritative machine-readable audit record and continues to participate in the existing SHA-256 hash chain.
+- An HFG-1 sidecar encodes the exact canonical audit-event payload as Egyptian Hieroglyph Unicode symbols. Each byte is represented by two glyph tokens.
+- The HFG-1 record contains a format marker, payload length, and SHA-256 digest. Decoding validates framing, length, and digest before returning the original bytes.
+- The sidecar stores the event hash and byte length; the read endpoint verifies the decoded payload digest against both the sidecar digest and the audit event hash.
+- Retrieve glyph records with `GET /v1/cdef/runs/{run_id}/glyphs`. The response includes each event's glyph sequence and an `integrity_verified` result.
+
+HFG-1 is reversible encoding, not encryption, compression, or a claim that the sequence is historically meaningful Egyptian writing. Anyone with the format can decode it. Keep JSON as the canonical record; the glyph representation is a portable visual and symbolic companion. Both records are written atomically, so a failed sidecar write rolls back the audit event as well.
+
 ## Independent replay verification (PR #7)
 
 A submitted result now remains `awaiting_verification` until a second, distinct ONLINE worker submits an independent replay result. The verifier must advertise both `verification.verify` and the exact task domain/operation capability; sharing only the generic verification capability is insufficient. The verification service:

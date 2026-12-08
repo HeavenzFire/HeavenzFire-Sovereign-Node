@@ -61,6 +61,8 @@ jobs:
         run: node runtime/unified_hub/cdef-worker-runtime.test.cjs
       - name: Run shared CDEF conformance vectors
         run: node runtime/unified_hub/cdef-conformance.test.cjs
+      - name: Run CDEF scheduler scale invariants and benchmark
+        run: node bench/cdef-scaling.bench.cjs
 
   browser-bridge-tests:
     name: Tampermonkey browser bridge

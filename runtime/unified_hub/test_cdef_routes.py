@@ -261,5 +261,49 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(cancelled["status"], "cancelled")
 
 
+    def test_browser_capture_stores_only_explicit_selected_text_with_digest(self):
+        payload = {
+            "url": "https://example.com/docs/page",
+            "title": "Example documentation",
+            "selected_text": "Only the highlighted passage is sent.",
+        }
+        status, created = self.request("POST", "/v1/browser/captures", payload)
+        self.assertEqual(status, 201)
+        self.assertTrue(created["stored"])
+        self.assertFalse(created["execution_enabled"])
+        self.assertEqual(created["source_host"], "example.com")
+        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False).encode("utf-8")
+        self.assertEqual(created["content_sha256"], hashlib.sha256(canonical).hexdigest())
+        status, listing = self.request("GET", "/v1/browser/captures")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listing["captures"]), 1)
+        self.assertEqual(listing["captures"][0]["selected_text"], payload["selected_text"])
+
+    def test_browser_capture_rejects_unsafe_urls_and_oversized_selection(self):
+        base = {"title": "test", "selected_text": "safe selection"}
+        for unsafe in ("javascript:alert(1)", "file:///etc/passwd", "data:text/plain,x"):
+            status, result = self.request("POST", "/v1/browser/captures",
+                                          {**base, "url": unsafe})
+            self.assertEqual(status, 400)
+            self.assertIn("error", result)
+        status, result = self.request("POST", "/v1/browser/captures", {
+            **base, "url": "https://example.com", "selected_text": "x" * 8193,
+        })
+        self.assertEqual(status, 400)
+        self.assertIn("8192", result["error"])
+
+    def test_browser_capture_rejects_url_credentials_and_empty_selection(self):
+        base = {"title": "test", "url": "https://user:secret@example.com/path"}
+        status, result = self.request("POST", "/v1/browser/captures",
+                                      {**base, "selected_text": "selected"})
+        self.assertEqual(status, 400)
+        self.assertIn("credentials", result["error"])
+        status, result = self.request("POST", "/v1/browser/captures", {
+            "title": "test", "url": "https://example.com", "selected_text": "   ",
+        })
+        self.assertEqual(status, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

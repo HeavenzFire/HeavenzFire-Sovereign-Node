@@ -4,7 +4,7 @@
 // @version      0.1.0
 // @description  Explicitly send highlighted text to the local HeavenzFire Unified Hub.
 // @match        *://*/*
-// @run-at       context-menu
+// @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
 // @grant        GM_getValue

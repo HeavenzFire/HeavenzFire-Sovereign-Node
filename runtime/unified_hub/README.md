@@ -117,8 +117,7 @@ auditable:
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/cancel — cancel a non-terminal task and invalidate any active lease.
 - GET /v1/cdef/runs/{run_id}/runtime — inspect task states and the run's audit chain.
 
-A task is marked `completed` only after independent verification passes. A dependent
-task cannot be claimed until every dependency is completed. Expired leases can be
+A task is marked `completed` only after independent verification passes. The verifier must be a different registered worker with a fresh heartbeat and an explicit `verification.verify` capability. A dependent task cannot be claimed until every dependency is completed. Expired leases can be
 reclaimed up to three total attempts; exhaustion marks the task failed. Lease tokens
 are random, returned once, and stored only as SHA-256 hashes. Claim updates use a
 compare-and-swap state transition to prevent two workers from receiving the same

@@ -121,7 +121,8 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(cancelled["status"], "cancelled")
         with self.assertRaisesRegex(LifecycleError, "state is cancelled"):
             complete_task(self.con, "run-1", "prepare", "worker-a",
-                          lease["lease_token"], "attempt-1", {"answer": 42}, 104)
+                          lease["lease_token"], "attempt-1", {"answer": 42},
+                          self.output_hash({"answer": 42}), "analytical", 104)
 
     def test_audit_chain_links_each_event(self):
         self.approve()

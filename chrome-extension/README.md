@@ -14,7 +14,8 @@ This Manifest V3 extension provides a user-initiated bridge from the active Chro
 
 - Read selection from active tab reads only the current text selection, page title, and page origin.
 - Review or edit the text in the popup before choosing Save capture.
-- Create inert task draft requires a second confirmation. It creates an approval-required local task record; it does not start a worker.
+- Create inert task draft requires a second confirmation. It creates a legacy approval-required local task record; it does not start a worker.
+- Create CDEF inference plan requires a separate confirmation. It copies the saved capture and its SHA-256 into a validated CDEF plan with an explicit provider/model and untrusted-source prompt. It does not schedule a worker, issue a lease, or execute inference.
 - Analyze latest saved capture checks the local Ollama model inventory, then sends the latest capture and your question to the loopback Ollama adapter.
 
 ## Permission and security boundary

@@ -76,6 +76,11 @@ def db() -> sqlite3.Connection:
       topological_order TEXT NOT NULL, request_json TEXT NOT NULL,
       status TEXT NOT NULL, created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS browser_captures (
+      capture_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, source_url TEXT NOT NULL,
+      source_host TEXT NOT NULL, page_title TEXT NOT NULL, selected_text TEXT NOT NULL,
+      content_sha256 TEXT NOT NULL
+    );
     """)
     ensure_worker_tables(con)
     ensure_lifecycle_tables(con)
@@ -202,6 +207,12 @@ class Handler(BaseHTTPRequestHandler):
             with db() as con:
                 rows = con.execute("SELECT * FROM tasks ORDER BY created_at DESC LIMIT 100").fetchall()
             return self.send_json(200, {"tasks": [task_dict(r) for r in rows]})
+        if parsed.path == "/v1/browser/captures":
+            with db() as con:
+                rows = con.execute(
+                    "SELECT * FROM browser_captures ORDER BY created_at DESC LIMIT 50"
+                ).fetchall()
+            return self.send_json(200, {"captures": [dict(row) for row in rows]})
         if parsed.path == "/v1/cdef/workers":
             with db() as con:
                 workers = list_workers(con, now())
@@ -374,6 +385,45 @@ class Handler(BaseHTTPRequestHandler):
             except LifecycleError as exc:
                 return self.send_json(exc.status, {"error": exc.code, "detail": str(exc)})
             return self.send_json(200, result)
+        if path == "/v1/browser/captures":
+            title = body.get("title", "")
+            source_url = body.get("url", "")
+            selected_text = body.get("selected_text", "")
+            if not isinstance(title, str) or len(title) > 256:
+                return self.send_json(400, {"error": "title must be a string up to 256 characters"})
+            if not isinstance(source_url, str) or len(source_url) > 2048:
+                return self.send_json(400, {"error": "url must be a string up to 2048 characters"})
+            if not isinstance(selected_text, str) or not selected_text.strip() or len(selected_text) > 8192:
+                return self.send_json(400, {"error": "selected_text must be 1..8192 characters"})
+            try:
+                parsed_url = urlparse(source_url)
+                if parsed_url.scheme not in ("http", "https") or not parsed_url.hostname:
+                    raise ValueError("only http and https source URLs are accepted")
+                if parsed_url.username or parsed_url.password:
+                    raise ValueError("source URL must not contain credentials")
+            except ValueError as exc:
+                return self.send_json(400, {"error": str(exc)})
+            canonical = json.dumps(
+                {"url": source_url, "title": title, "selected_text": selected_text},
+                ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+            capture = {
+                "capture_id": str(uuid.uuid4()), "created_at": now(),
+                "source_url": source_url, "source_host": parsed_url.hostname.lower(),
+                "page_title": title.strip(), "selected_text": selected_text.strip(),
+                "content_sha256": __import__("hashlib").sha256(canonical).hexdigest(),
+            }
+            with db() as con:
+                con.execute(
+                    """INSERT INTO browser_captures
+                       (capture_id,created_at,source_url,source_host,page_title,selected_text,content_sha256)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (capture["capture_id"], capture["created_at"], capture["source_url"],
+                     capture["source_host"], capture["page_title"], capture["selected_text"],
+                     capture["content_sha256"]),
+                )
+                con.commit()
+            return self.send_json(201, {**capture, "stored": True, "execution_enabled": False})
         if path == "/v1/cdef/runs":
             try:
                 validated = validate_execution_request(body)

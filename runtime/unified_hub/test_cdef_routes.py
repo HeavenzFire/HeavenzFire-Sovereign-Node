@@ -102,6 +102,45 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertEqual(body["error"], "cdef_run_already_exists")
 
+    def test_register_worker_and_persist_schedule_proposal(self):
+        worker = {
+            "worker_id": "local-classical-1",
+            "capabilities": [{"domain": "classical", "operations": ["prepare"]},
+                             {"domain": "verification", "operations": ["check"]}],
+            "max_concurrency": 2,
+            "metadata": {"runtime": "test"},
+        }
+        status, registered = self.request("POST", "/v1/cdef/workers", worker)
+        self.assertEqual(status, 201)
+        self.assertEqual(registered["state"], "active")
+
+        status, _ = self.request("POST", "/v1/cdef/runs", request_payload())
+        self.assertEqual(status, 201)
+        status, schedule = self.request("POST", "/v1/cdef/runs/http-run-001/schedule", {})
+        self.assertEqual(status, 200)
+        self.assertFalse(schedule["dispatch_enabled"])
+        self.assertFalse(schedule["worker_contacted"])
+        self.assertEqual([a["state"] for a in schedule["assignments"]],
+                         ["ready", "blocked_on_dependencies"])
+
+        status, saved = self.request("GET", "/v1/cdef/runs/http-run-001/schedule")
+        self.assertEqual(status, 200)
+        self.assertEqual(saved, schedule)
+
+    def test_worker_heartbeat_and_listing(self):
+        worker = {
+            "worker_id": "heartbeat-worker",
+            "capabilities": [{"domain": "classical", "operations": ["analyze"]}],
+            "max_concurrency": 1,
+        }
+        self.assertEqual(self.request("POST", "/v1/cdef/workers", worker)[0], 201)
+        status, heartbeat = self.request("POST", "/v1/cdef/workers/heartbeat-worker/heartbeat", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(heartbeat["state"], "active")
+        status, listing = self.request("GET", "/v1/cdef/workers")
+        self.assertEqual(status, 200)
+        self.assertEqual(listing["workers"][0]["worker_id"], "heartbeat-worker")
+
 
 if __name__ == "__main__":
     unittest.main()

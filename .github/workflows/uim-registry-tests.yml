@@ -45,6 +45,8 @@ jobs:
           node-version: "22"
       - name: Run CDEF CommonJS worker runtime tests
         run: node runtime/unified_hub/cdef-worker-runtime.test.cjs
+      - name: Run CommonJS shared CDEF conformance vectors
+        run: node runtime/unified_hub/cdef-conformance.test.cjs
       - name: Run Tampermonkey local browser bridge tests
         run: node runtime/unified_hub/tampermonkey/bridge.test.cjs
       - name: Run relay safety contract tests

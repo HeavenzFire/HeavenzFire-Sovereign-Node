@@ -133,5 +133,31 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(current["previous_hash"], previous["event_hash"])
 
 
+    def test_completion_requires_matching_sha256_and_allowed_provenance(self):
+        self.approve()
+        lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        with self.assertRaisesRegex(LifecycleError, "outputHash"):
+            complete_task(self.con, "run-1", "prepare", "worker-a",
+                          lease["lease_token"], "attempt-1", {"answer": 9}, None, "analytical", 103)
+        with self.assertRaisesRegex(LifecycleError, "provenance"):
+            complete_task(self.con, "run-1", "prepare", "worker-a",
+                          lease["lease_token"], "attempt-1", {"answer": 9},
+                          self.output_hash({"answer": 9}), "invented", 103)
+        with self.assertRaisesRegex(LifecycleError, "does not match"):
+            complete_task(self.con, "run-1", "prepare", "worker-a",
+                          lease["lease_token"], "attempt-1", {"answer": 9}, "0" * 64, "analytical", 103)
+
+    def test_idempotency_key_cannot_be_reused_for_different_output(self):
+        self.approve()
+        lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        complete_task(self.con, "run-1", "prepare", "worker-a",
+                      lease["lease_token"], "same-key", {"answer": 1},
+                      self.output_hash({"answer": 1}), "analytical", 103)
+        with self.assertRaisesRegex(LifecycleError, "different output"):
+            complete_task(self.con, "run-1", "prepare", "worker-a",
+                          lease["lease_token"], "same-key", {"answer": 2},
+                          self.output_hash({"answer": 2}), "analytical", 104)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -39,7 +39,7 @@ def ensure_lifecycle_tables(con: sqlite3.Connection) -> None:
       run_id TEXT NOT NULL, task_id TEXT NOT NULL, status TEXT NOT NULL,
       assigned_worker TEXT, attempts INTEGER NOT NULL DEFAULT 0,
       max_attempts INTEGER NOT NULL DEFAULT 3,
-      approval_actor TEXT, approval_reason TEXT,
+      approval_actor TEXT, approval_reason TEXT, approval_worker TEXT,
       lease_hash TEXT, lease_expires INTEGER,
       idempotency_key TEXT, output_json TEXT, output_hash TEXT, provenance TEXT,
       worker_id TEXT, verified_by TEXT, verification_json TEXT,
@@ -59,6 +59,8 @@ def ensure_lifecycle_tables(con: sqlite3.Connection) -> None:
     columns = {row["name"] for row in con.execute("PRAGMA table_info(cdef_task_runtime)").fetchall()}
     if "provenance" not in columns:
         con.execute("ALTER TABLE cdef_task_runtime ADD COLUMN provenance TEXT")
+    if "approval_worker" not in columns:
+        con.execute("ALTER TABLE cdef_task_runtime ADD COLUMN approval_worker TEXT")
     con.commit()
 
 
@@ -93,9 +95,12 @@ def initialize_run(con: sqlite3.Connection, run_id: str, schedule: dict[str, Any
                VALUES(?,?,?,?,?)
                ON CONFLICT(run_id,task_id) DO UPDATE SET
                  status=excluded.status, assigned_worker=excluded.assigned_worker,
-                 approval_actor=NULL, approval_reason=NULL, updated_at=excluded.updated_at
-               WHERE cdef_task_runtime.status IN
+                 approval_actor=NULL, approval_reason=NULL, approval_worker=NULL,
+                 updated_at=excluded.updated_at
+               WHERE (cdef_task_runtime.status IN
                  ('awaiting_guardian','pending','unschedulable','blocked')
+                 OR (cdef_task_runtime.status='approved'
+                     AND cdef_task_runtime.assigned_worker IS NOT excluded.assigned_worker))
                  AND cdef_task_runtime.lease_hash IS NULL""",
             (run_id, item["task_id"], initial_state, item.get("worker_id"), timestamp),
         )
@@ -120,8 +125,11 @@ def authorize_task(con: sqlite3.Connection, run_id: str, task_id: str,
         raise LifecycleError("invalid_guardian_reason", "reason is required (max 1000 chars)", 400)
     row = _runtime(con, run_id, task_id)
     decision = latest_decision(con, run_id, task_id)
-    if not decision or not decision["allowed"]:
+    if (not decision or not decision["allowed"]
+            or decision.get("worker_id") != row["assigned_worker"]):
         reason_code = decision["reason"] if decision else "GUARDIAN_DECISION_MISSING"
+        if decision and decision.get("worker_id") != row["assigned_worker"]:
+            reason_code = "GUARDIAN_WORKER_BINDING_MISMATCH"
         raise LifecycleError("guardian_denied", reason_code, 403)
     if row["status"] not in ("awaiting_guardian", "pending", "approved"):
         raise LifecycleError("task_not_approvable", f"Task state is {row['status']}")
@@ -129,8 +137,8 @@ def authorize_task(con: sqlite3.Connection, run_id: str, task_id: str,
         raise LifecycleError("worker_assignment_missing", "Task has no capable worker assignment")
     con.execute(
         """UPDATE cdef_task_runtime SET status='approved',approval_actor=?,
-           approval_reason=?,updated_at=? WHERE run_id=? AND task_id=?""",
-        (actor.strip(), reason.strip(), timestamp, run_id, task_id),
+           approval_reason=?,approval_worker=?,updated_at=? WHERE run_id=? AND task_id=?""",
+        (actor.strip(), reason.strip(), row["assigned_worker"], timestamp, run_id, task_id),
     )
     audit(con, run_id, task_id, timestamp, actor.strip(), "guardian_approved",
           {"reason": reason.strip()})
@@ -171,9 +179,12 @@ def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
         if row["status"] != "approved":
             raise LifecycleError("task_not_claimable", f"Task state is {row['status']}")
         policy = latest_decision(con, run_id, task_id)
-        if not policy or not policy["allowed"]:
+        if not policy or not policy["allowed"] or policy.get("worker_id") != worker_id:
             reason = policy["reason"] if policy else "GUARDIAN_DECISION_MISSING"
             raise LifecycleError("guardian_denied", reason, 403)
+        if row["approval_worker"] != worker_id:
+            raise LifecycleError("approval_worker_mismatch",
+                                 "Guardian approval is not bound to this worker assignment", 403)
         if row["assigned_worker"] != worker_id:
             raise LifecycleError("worker_not_assigned", "Worker is not assigned to this task", 403)
         registered = con.execute(
@@ -392,7 +403,7 @@ def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
             "task_id": r["task_id"], "status": r["status"],
             "assigned_worker": r["assigned_worker"], "attempts": r["attempts"],
             "max_attempts": r["max_attempts"], "approval_actor": r["approval_actor"],
-            "lease_expires": r["lease_expires"], "output_hash": r["output_hash"],
+            "approval_worker": r["approval_worker"], "lease_expires": r["lease_expires"], "output_hash": r["output_hash"],
             "provenance": r["provenance"], "verified_by": r["verified_by"],
         } for r in rows],
         "audit_events": [{

@@ -22,6 +22,10 @@ class LifecycleTests(unittest.TestCase):
         }
         self.con.execute("INSERT INTO cdef_runs VALUES(?,?)",
                          ("run-1", json.dumps(self.request)))
+        self.con.execute("""CREATE TABLE cdef_workers(
+            worker_id TEXT PRIMARY KEY, state TEXT NOT NULL, heartbeat_at INTEGER NOT NULL)""")
+        self.con.executemany("INSERT INTO cdef_workers VALUES(?,?,?)",
+                             [("worker-a", "active", 100), ("worker-b", "active", 100)])
         ensure_lifecycle_tables(self.con)
         schedule = {"assignments": [
             {"task_id": "prepare", "worker_id": "worker-a", "state": "ready"},

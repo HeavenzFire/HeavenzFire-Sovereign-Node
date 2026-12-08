@@ -7,7 +7,7 @@ from pathlib import Path
 from contracts import ContractError, validate_execution_request
 from guardian import evaluate_task
 from worker_registry import (
-    ensure_worker_tables, find_capable, list_workers, register_worker, WorkerRegistryError,
+    ensure_worker_tables, find_capable, list_workers, register_worker, WorkerRegistryError, build_schedule,
 )
 
 FIXTURE = json.loads(Path(__file__).with_name("cdef-conformance-v1.json").read_text(encoding="utf-8"))
@@ -50,6 +50,34 @@ class CDEFConformanceTests(unittest.TestCase):
                 else:
                     with self.assertRaises(WorkerRegistryError):
                         register_worker(self.con, payload, FIXTURE["clock"]["registered_at"])
+
+    def test_worker_capacity_scheduling_matches_shared_vectors(self):
+        for case in FIXTURE["capacity_scheduling_cases"]:
+            with self.subTest(case=case["name"]):
+                worker = case["worker"]
+                register_worker(self.con, {
+                    "worker_id": worker["worker_id"],
+                    "capabilities": [{"domain": worker["domain"],
+                                      "operations": [worker["operation"]]}],
+                    "max_concurrency": worker["max_concurrency"],
+                    "metadata": {},
+                }, FIXTURE["clock"]["registered_at"])
+                workers = list_workers(self.con, FIXTURE["clock"]["registered_at"])
+                tasks = [{"task_id": task_id, "domain": worker["domain"],
+                          "operation": worker["operation"], "dependencies": []}
+                         for task_id in case["tasks"]]
+                request = {
+                    "run_id": "capacity-" + case["name"],
+                    "request": {"tasks": tasks},
+                    "topological_order": case["tasks"],
+                }
+                result = build_schedule(request, workers, FIXTURE["clock"]["registered_at"])
+                assigned = [item for item in result["assignments"]
+                            if item["worker_id"] == worker["worker_id"]]
+                unassigned = [item for item in result["assignments"]
+                              if item["worker_id"] is None]
+                self.assertEqual(len(assigned), case["expected_assigned_count"])
+                self.assertEqual(len(unassigned), case["expected_unassigned_count"])
 
     def test_capability_matching_and_ordering(self):
         workers = list_workers(self.con, FIXTURE["clock"]["registered_at"])

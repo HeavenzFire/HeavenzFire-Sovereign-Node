@@ -3,12 +3,18 @@ import copy
 import hashlib
 import json
 import unittest
+from pathlib import Path
 from glyph_codec import GlyphCodecError, decode_glyphs, encode_json, glyph_record
 
 class GlyphCodecTests(unittest.TestCase):
     def test_round_trip_preserves_exact_json_text(self):
-        original = '{ "task_id" : "alpha", "status":"completed", "n": 1, "unicode":"𓂀" }\n'
-        decoded = decode_glyphs(encode_json(original, "completed", "task_completed"))
+        vector = json.loads(Path(__file__).with_name("glyph-conformance-v1.json").read_text(encoding="utf-8"))
+        original = vector["original_json"]
+        encoded = encode_json(original, vector["state"], vector["event"])
+        decoded = decode_glyphs(encoded)
+        self.assertEqual(decoded["sha256"], vector["expected_sha256"])
+        self.assertEqual(decoded["state_glyph"], vector["expected_state_glyph"])
+        self.assertEqual(decoded["event_glyph"], vector["expected_event_glyph"])
         self.assertEqual(decoded["original_json"], original)
         self.assertEqual(decoded["restored"], json.loads(original))
         self.assertEqual(decoded["integrity"], "verified")

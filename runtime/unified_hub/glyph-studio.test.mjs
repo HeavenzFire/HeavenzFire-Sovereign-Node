@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import {encodeJson,decodeGlyphs,STATE_GLYPHS} from "./glyph-codec.browser.mjs";
+const original='{ "task_id" : "alpha", "status":"completed", "n": 1, "unicode":"𓂀" }\n';
+const encoded=await encodeJson(original,"completed","task_completed");
+const decoded=await decodeGlyphs(encoded);
+assert.equal(decoded.original_json,original);
+assert.deepEqual(decoded.restored,JSON.parse(original));
+assert.equal(decoded.integrity,"verified");
+const corrupt=encoded.replace(/:[^:]*:([0-9a-f]{64})$/,":𓀀𓀀:$1");
+await assert.rejects(()=>decodeGlyphs(corrupt),/checksum/);
+assert.equal(new Set(Object.values(STATE_GLYPHS)).size,Object.keys(STATE_GLYPHS).length);
+console.log("CDEF browser glyph codec: 5 assertions passed");

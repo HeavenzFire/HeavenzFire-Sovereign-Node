@@ -257,3 +257,20 @@ Run codec tests:
 
     python -m unittest discover -s runtime/unified_hub -p 'test_glyph_codec.py' -v
     node runtime/unified_hub/glyph-codec.test.cjs
+
+## Glyph Studio
+
+Open `runtime/unified_hub/glyph-studio.html` locally in a modern browser to
+encode JSON into CDEF glyph records or inspect an existing record. The studio
+supports:
+
+- **Inspect / verify:** decode the glyph stream, show task-state and event
+  symbols, and verify its SHA-256 digest.
+- **Copy:** copy the glyph record or restored JSON to the clipboard.
+- **Export:** download a portable `.glyph` text record.
+- **Restore:** recover and download the exact original JSON text.
+- **Import:** load a previously exported `.glyph` file.
+
+The studio runs locally in the browser and does not send record contents to a
+server. Clipboard access depends on browser permissions. The glyph format is
+encoding plus integrity checking, not encryption or access control.

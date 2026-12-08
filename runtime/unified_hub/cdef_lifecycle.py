@@ -164,47 +164,77 @@ def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
                worker_id: str, timestamp: int) -> dict[str, Any]:
     if not isinstance(worker_id, str) or not worker_id.strip():
         raise LifecycleError("invalid_worker", "worker_id is required", 400)
-    row = _expire_lease(con, _runtime(con, run_id, task_id), timestamp)
-    if row["attempts"] >= row["max_attempts"] and row["status"] == "failed":
-        raise LifecycleError("attempt_limit_reached", "Task exhausted its retry budget")
-    if row["status"] != "approved":
-        raise LifecycleError("task_not_claimable", f"Task state is {row['status']}")
-    if row["assigned_worker"] != worker_id:
-        raise LifecycleError("worker_not_assigned", "Worker is not assigned to this task", 403)
-    registered = con.execute(
-        "SELECT state,heartbeat_at FROM cdef_workers WHERE worker_id=?", (worker_id,)
-    ).fetchone()
-    if not registered or registered["state"] != "ONLINE" or timestamp - registered["heartbeat_at"] > 90:
-        raise LifecycleError("worker_not_live", "Worker is not registered with a fresh heartbeat", 403)
-    run = con.execute("SELECT request_json FROM cdef_runs WHERE run_id=?", (run_id,)).fetchone()
-    request = json.loads(run["request_json"])
-    task = next(t for t in request["tasks"] if t["task_id"] == task_id)
-    for dependency in task["dependencies"]:
-        dep = _runtime(con, run_id, dependency)
-        if dep["status"] != "completed":
-            raise LifecycleError("dependencies_incomplete", f"Dependency {dependency} is {dep['status']}")
-    if row["attempts"] >= row["max_attempts"]:
-        raise LifecycleError("attempt_limit_reached", "Task exhausted its retry budget")
-    token = secrets.token_urlsafe(32)
-    expires = timestamp + LEASE_SECONDS
-    attempts = row["attempts"] + 1
-    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    changed = con.execute(
-        """UPDATE cdef_task_runtime SET status='leased',attempts=?,lease_hash=?,
-           lease_expires=?,worker_id=?,updated_at=?
-           WHERE run_id=? AND task_id=? AND status='approved' AND attempts=?""",
-        (attempts, token_hash, expires, worker_id, timestamp, run_id, task_id, row["attempts"]),
-    )
-    if changed.rowcount != 1:
-        raise LifecycleError("claim_race", "Task was claimed concurrently; refresh runtime state")
-    audit(con, run_id, task_id, timestamp, worker_id, "lease_issued",
-          {"attempt": attempts, "lease_expires": expires})
-    con.commit()
-    return {"run_id": run_id, "task_id": task_id, "worker_id": worker_id,
-            "status": "leased", "lease_token": token, "lease_expires": expires,
-            "attempt": attempts, "execution_enabled": False,
-            "note": "Lease authorizes structured result submission only; it does not execute code."}
-
+    _expire_lease(con, _runtime(con, run_id, task_id), timestamp)
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        # Re-read under the write lock so two claimants cannot race a task or
+        # oversubscribe a worker across multiple runs.
+        row = _runtime(con, run_id, task_id)
+        if row["attempts"] >= row["max_attempts"] and row["status"] == "failed":
+            raise LifecycleError("attempt_limit_reached", "Task exhausted its retry budget")
+        if row["status"] != "approved":
+            raise LifecycleError("task_not_claimable", f"Task state is {row['status']}")
+        if row["assigned_worker"] != worker_id:
+            raise LifecycleError("worker_not_assigned", "Worker is not assigned to this task", 403)
+        registered = con.execute(
+            "SELECT state,heartbeat_at,capabilities_json,max_concurrency "
+            "FROM cdef_workers WHERE worker_id=?", (worker_id,)
+        ).fetchone()
+        if (not registered or registered["state"] != "ONLINE"
+                or timestamp - registered["heartbeat_at"] > 90):
+            raise LifecycleError("worker_not_live", "Worker is not registered with a fresh heartbeat", 403)
+        run = con.execute("SELECT request_json FROM cdef_runs WHERE run_id=?", (run_id,)).fetchone()
+        if not run:
+            raise LifecycleError("cdef_run_not_found", "CDEF run does not exist", 404)
+        request = json.loads(run["request_json"])
+        task = next((t for t in request["tasks"] if t["task_id"] == task_id), None)
+        if task is None:
+            raise LifecycleError("task_not_found", "Task is not part of this run", 404)
+        capabilities = json.loads(registered["capabilities_json"])
+        if not any(cap.get("domain") == task["domain"]
+                   and task["operation"] in cap.get("operations", [])
+                   for cap in capabilities):
+            raise LifecycleError("worker_capability_changed",
+                                 "Worker no longer advertises this task capability", 403)
+        for dependency in task["dependencies"]:
+            dep = _runtime(con, run_id, dependency)
+            if dep["status"] != "completed":
+                raise LifecycleError("dependencies_incomplete",
+                                     f"Dependency {dependency} is {dep['status']}")
+        if row["attempts"] >= row["max_attempts"]:
+            raise LifecycleError("attempt_limit_reached", "Task exhausted its retry budget")
+        active_leases = con.execute(
+            """SELECT COUNT(*) AS active FROM cdef_task_runtime
+               WHERE assigned_worker=? AND status='leased' AND lease_expires>=?""",
+            (worker_id, timestamp),
+        ).fetchone()["active"]
+        if active_leases >= registered["max_concurrency"]:
+            raise LifecycleError("worker_capacity_exhausted",
+                                 "Worker has reached its global active-lease limit")
+        token = secrets.token_urlsafe(32)
+        expires = timestamp + LEASE_SECONDS
+        attempts = row["attempts"] + 1
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        changed = con.execute(
+            """UPDATE cdef_task_runtime SET status='leased',attempts=?,lease_hash=?,
+               lease_expires=?,worker_id=?,updated_at=?
+               WHERE run_id=? AND task_id=? AND status='approved' AND attempts=?""",
+            (attempts, token_hash, expires, worker_id, timestamp,
+             run_id, task_id, row["attempts"]),
+        )
+        if changed.rowcount != 1:
+            raise LifecycleError("claim_race", "Task was claimed concurrently; refresh runtime state")
+        audit(con, run_id, task_id, timestamp, worker_id, "lease_issued",
+              {"attempt": attempts, "lease_expires": expires,
+               "worker_active_leases": active_leases + 1})
+        con.commit()
+        return {"run_id": run_id, "task_id": task_id, "worker_id": worker_id,
+                "status": "leased", "lease_token": token, "lease_expires": expires,
+                "attempt": attempts, "execution_enabled": False,
+                "note": "Lease authorizes structured result submission only; it does not execute code."}
+    except Exception:
+        con.rollback()
+        raise
 
 def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
                   worker_id: str, lease_token: str, idempotency_key: str,

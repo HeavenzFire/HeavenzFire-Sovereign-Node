@@ -290,17 +290,23 @@ class CdefHubRouteTests(unittest.TestCase):
 
     def test_browser_capture_stores_only_explicit_selected_text_with_digest(self):
         payload = {
-            "url": "https://example.com/docs/page",
-            "title": "Example documentation",
-            "selected_text": "Only the highlighted passage is sent.",
+            "url": "https://example.com/docs/page?session=secret#fragment",
+            "title": "  Example documentation  ",
+            "selected_text": "  Only the highlighted passage is sent.  ",
         }
         status, created = self.request("POST", "/v1/browser/captures", payload)
         self.assertEqual(status, 201)
         self.assertTrue(created["stored"])
         self.assertFalse(created["execution_enabled"])
         self.assertEqual(created["source_host"], "example.com")
-        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True,
-                               separators=(",", ":"), allow_nan=False).encode("utf-8")
+        self.assertEqual(created["source_url"], "https://example.com/docs/page")
+        self.assertEqual(created["page_title"], "Example documentation")
+        self.assertEqual(created["selected_text"], "Only the highlighted passage is sent.")
+        canonical = json.dumps({
+            "url": "https://example.com/docs/page",
+            "title": "Example documentation",
+            "selected_text": "Only the highlighted passage is sent.",
+        }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
         self.assertEqual(created["content_sha256"], hashlib.sha256(canonical).hexdigest())
         status, listing = self.request("GET", "/v1/browser/captures")
         self.assertEqual(status, 200)

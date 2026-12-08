@@ -80,8 +80,8 @@ class CdefContractTests(unittest.TestCase):
 
     def test_dependency_cycle_has_explicit_dag_cycle_code(self):
         request = valid_request()
-        request["tasks"][0]["dependencies"] = ["task-b"]
-        request["tasks"][1]["dependencies"] = ["task-a"]
+        request["tasks"][0]["dependencies"] = ["verify"]
+        request["tasks"][1]["dependencies"] = ["analyze"]
         with self.assertRaises(ContractError) as caught:
             validate_execution_request(request)
         self.assertEqual(caught.exception.code, "DAG_CYCLE")

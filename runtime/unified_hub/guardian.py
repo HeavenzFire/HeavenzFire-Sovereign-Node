@@ -18,11 +18,15 @@ def ensure_guardian_tables(con: sqlite3.Connection) -> None:
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         plan_id TEXT NOT NULL,
         task_id TEXT NOT NULL,
+        worker_id TEXT,
         allowed INTEGER NOT NULL,
         reason TEXT NOT NULL,
         timestamp INTEGER NOT NULL
       )
     """)
+    columns = {row["name"] for row in con.execute("PRAGMA table_info(cdef_guardian_decisions)").fetchall()}
+    if "worker_id" not in columns:
+        con.execute("ALTER TABLE cdef_guardian_decisions ADD COLUMN worker_id TEXT")
     con.execute("CREATE INDEX IF NOT EXISTS idx_guardian_plan_task ON cdef_guardian_decisions(plan_id, task_id, id)")
     con.commit()
 
@@ -66,8 +70,9 @@ def record_decision(con: sqlite3.Connection, plan_id: str, task: Any,
     task_id = task.get("task_id") if isinstance(task, dict) else None
     allowed, reason = evaluate_task(task, worker)
     con.execute(
-        "INSERT INTO cdef_guardian_decisions(plan_id,task_id,allowed,reason,timestamp) VALUES(?,?,?,?,?)",
-        (plan_id, task_id or "", 1 if allowed else 0, reason, timestamp),
+        "INSERT INTO cdef_guardian_decisions(plan_id,task_id,worker_id,allowed,reason,timestamp) VALUES(?,?,?,?,?,?)",
+        (plan_id, task_id or "", worker.get("worker_id") if isinstance(worker, dict) else None,
+         1 if allowed else 0, reason, timestamp),
     )
     con.commit()
     return {"plan_id": plan_id, "task_id": task_id, "allowed": allowed,
@@ -84,5 +89,5 @@ def latest_decision(con: sqlite3.Connection, plan_id: str, task_id: str) -> dict
     if not row:
         return None
     return {"plan_id": row["plan_id"], "task_id": row["task_id"],
-            "allowed": bool(row["allowed"]), "reason": row["reason"],
-            "timestamp": row["timestamp"]}
+            "worker_id": row["worker_id"], "allowed": bool(row["allowed"]),
+            "reason": row["reason"], "timestamp": row["timestamp"]}

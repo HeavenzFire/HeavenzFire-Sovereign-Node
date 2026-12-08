@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 import server
+import inference_router
 
 
 def request_payload():
@@ -453,6 +454,99 @@ class CdefHubRouteTests(unittest.TestCase):
             "title": "test", "url": "https://example.com", "selected_text": "   ",
         })
         self.assertEqual(status, 400)
+
+
+    def test_inference_chat_routes_to_local_model_using_data_model(self):
+        body = {
+            "operation": "inference.chat", "provider": "ollama",
+            "data": {"model": "qwen2.5:0.5b", "messages": [{"role": "user", "content": "hello"}]},
+        }
+        with patch.object(inference_router, "OllamaAdapter") as adapter:
+            adapter.return_value.chat.return_value = {
+                "provider": "ollama", "model": "qwen2.5:0.5b", "content": "local response",
+            }
+            status, result = self.request("POST", "/v1/uim/inference/chat", body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["provider"], "ollama")
+        self.assertEqual(result["model"], "qwen2.5:0.5b")
+        self.assertEqual(result["output_sha256"], hashlib.sha256(b"local response").hexdigest())
+        self.assertFalse(result["execution_enabled"])
+        adapter.return_value.chat.assert_called_once_with(
+            "qwen2.5:0.5b", [{"role": "user", "content": "hello"}])
+
+    def test_inference_chat_routes_to_openai_using_data_model(self):
+        body = {
+            "operation": "inference.chat", "provider": "openai",
+            "data": {"model": "gpt-test-model", "messages": [{"role": "user", "content": "hello"}]},
+        }
+        with patch.object(inference_router, "OpenAIAdapter") as adapter:
+            adapter.return_value.chat.return_value = {
+                "provider": "openai", "model": "gpt-test-model", "content": "hosted response",
+            }
+            status, result = self.request("POST", "/v1/uim/inference/chat", body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["provider"], "openai")
+        self.assertEqual(result["model"], "gpt-test-model")
+        adapter.assert_called_once_with(model="gpt-test-model")
+        adapter.return_value.chat.assert_called_once()
+
+    def test_inference_chat_rejects_unknown_operation_and_missing_model(self):
+        body = {"operation": "inference.generate", "provider": "ollama",
+                "data": {"model": "qwen2.5:0.5b", "messages": [{"role": "user", "content": "x"}]}}
+        status, rejected = self.request("POST", "/v1/uim/inference/chat", body)
+        self.assertEqual(status, 400)
+        self.assertIn("inference.chat", rejected["error"])
+        body["operation"] = "inference.chat"
+        body["data"].pop("model")
+        status, rejected = self.request("POST", "/v1/uim/inference/chat", body)
+        self.assertEqual(status, 400)
+        self.assertIn("data.model", rejected["error"])
+
+    def test_inference_result_hash_verification_passes_and_detects_mismatch(self):
+        output = "stable result"
+        digest = hashlib.sha256(output.encode("utf-8")).hexdigest()
+        base = {"operation": "inference.chat", "provider": "ollama",
+                "data": {"model": "qwen2.5:0.5b", "mode": "hash",
+                         "expected_output_sha256": digest, "output": output}}
+        status, passed = self.request("POST", "/v1/uim/inference/results/verify", base)
+        self.assertEqual(status, 200)
+        self.assertEqual(passed["status"], "verified")
+        self.assertTrue(passed["match"])
+        self.assertEqual(passed["verification_scope"], "byte_integrity_only")
+        self.assertFalse(passed["execution_enabled"])
+        base["data"]["output"] = "tampered result"
+        status, failed = self.request("POST", "/v1/uim/inference/results/verify", base)
+        self.assertEqual(status, 200)
+        self.assertEqual(failed["status"], "mismatch")
+        self.assertFalse(failed["match"])
+
+    def test_inference_result_replay_compares_independent_output_hash(self):
+        messages = [{"role": "user", "content": "replay this"}]
+        output = "repeatable response"
+        digest = hashlib.sha256(output.encode("utf-8")).hexdigest()
+        body = {"operation": "inference.chat", "provider": "ollama",
+                "data": {"model": "qwen2.5:0.5b", "mode": "replay",
+                         "expected_output_sha256": digest, "messages": messages}}
+        with patch.object(inference_router, "OllamaAdapter") as adapter:
+            adapter.return_value.chat.return_value = {
+                "provider": "ollama", "model": "qwen2.5:0.5b", "content": output,
+            }
+            status, result = self.request("POST", "/v1/uim/inference/results/verify", body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["verification_scope"], "reproducibility_only")
+        self.assertTrue(result["match"])
+        adapter.return_value.chat.assert_called_once_with("qwen2.5:0.5b", messages)
+
+    def test_inference_provider_failure_is_reported_without_execution(self):
+        body = {"operation": "inference.chat", "provider": "ollama",
+                "data": {"model": "missing-model", "messages": [{"role": "user", "content": "x"}]}}
+        with patch.object(inference_router, "OllamaAdapter") as adapter:
+            adapter.return_value.chat.side_effect = inference_router.OllamaError("offline")
+            status, result = self.request("POST", "/v1/uim/inference/chat", body)
+        self.assertEqual(status, 502)
+        self.assertEqual(result["status"], "provider_unavailable")
+        self.assertFalse(result["execution_enabled"])
 
 
 if __name__ == "__main__":

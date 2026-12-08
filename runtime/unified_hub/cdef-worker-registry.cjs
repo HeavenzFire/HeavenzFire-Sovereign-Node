@@ -30,10 +30,10 @@ class WorkerRegistry {
   _replay() {
     for (const line of fs.readFileSync(this.filePath,'utf8').split(/\r?\n/).filter(Boolean)) {
       let event; try { event=JSON.parse(line); } catch { continue; }
-      if (event?.type==='worker-upsert' && event.worker && typeof event.worker.worker_id==='string') this.workers.set(event.worker.worker_id,event.worker);
+      if (event?.type==='worker-upsert' && event.worker && typeof event.worker.worker_id==='string') { if(!Number.isInteger(event.worker.max_concurrency))event.worker.max_concurrency=1; this.workers.set(event.worker.worker_id,event.worker); }
     }
   }
-  register(worker_id,capabilities,domains=[]) {
+  register(worker_id,capabilities,domains=[],options={}) {
     if (typeof worker_id!=='string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(worker_id)) throw new WorkerRegistryError('INVALID_WORKER','worker_id is required and must be a valid identifier');
     const caps=cleanStringList(capabilities,'capabilities');
     const domainList=cleanStringList(domains,'domains',false);

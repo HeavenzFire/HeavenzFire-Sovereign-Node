@@ -26,7 +26,7 @@ from ollama_adapter import OllamaAdapter, OllamaError
 from openai_adapter import OpenAIAdapter, OpenAIAdapterError
 from contracts import ContractError, validate_execution_request
 from worker_registry import (WorkerRegistryError, ensure_worker_tables,
-    register_worker, heartbeat_worker, list_workers, build_schedule)
+    register_worker, heartbeat_worker, list_workers, build_schedule, sweep_workers)
 from cdef_lifecycle import (LifecycleError, ensure_lifecycle_tables, initialize_run,
     authorize_task, claim_task, complete_task, verify_task, cancel_task, runtime_snapshot)
 from guardian import ensure_guardian_tables, record_decision
@@ -278,7 +278,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/v1/cdef/workers", "/v1/cdef/workers/register"):
             try:
                 with db() as con:
-                    worker = register_worker(con, body, now())
+                    timestamp = now()
+                    sweep_workers(con, timestamp)
+                    worker = register_worker(con, body, timestamp)
             except WorkerRegistryError as exc:
                 return self.send_json(400, {"error": "INVALID_WORKER", "detail": str(exc)})
             return self.send_json(201, worker)
@@ -288,6 +290,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(400, {"error": "INVALID_WORKER"})
             timestamp = now()
             with db() as con:
+                sweep_workers(con, timestamp)
                 updated = heartbeat_worker(con, worker_id, timestamp)
             if not updated:
                 return self.send_json(404, {"error": "UNKNOWN_WORKER"})
@@ -295,6 +298,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 5 and parts[:3] == ["v1", "cdef", "workers"] and parts[4] == "heartbeat":
             timestamp = now()
             with db() as con:
+                sweep_workers(con, timestamp)
                 updated = heartbeat_worker(con, parts[3], timestamp)
             if not updated:
                 return self.send_json(404, {"error": "UNKNOWN_WORKER"})

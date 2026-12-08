@@ -131,4 +131,4 @@ function command(f, suffix) {
   assert.equal(f.requests[0].headers.Authorization, 'Bearer secret-local-token');
 }
 
-console.log('PASS: Tampermonkey bridge tests (6 scenarios)');
+console.log('PASS: Tampermonkey bridge tests (8 scenarios)');

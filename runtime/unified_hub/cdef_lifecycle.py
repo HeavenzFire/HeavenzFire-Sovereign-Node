@@ -239,8 +239,19 @@ def verify_task(con: sqlite3.Connection, run_id: str, task_id: str,
     row = _runtime(con, run_id, task_id)
     if row["status"] != "awaiting_verification":
         raise LifecycleError("task_not_verifiable", f"Task state is {row['status']}")
-    if verifier_id == row["worker_id"]:
+    if verifier_id.strip() == row["worker_id"]:
         raise LifecycleError("independent_verifier_required", "Verifier must differ from executing worker", 403)
+    verifier = con.execute(
+        "SELECT state,heartbeat_at,capabilities_json FROM cdef_workers WHERE worker_id=?",
+        (verifier_id.strip(),),
+    ).fetchone()
+    if not verifier or verifier["state"] != "active" or timestamp - verifier["heartbeat_at"] > 90:
+        raise LifecycleError("verifier_not_live", "Verifier must be registered with a fresh heartbeat", 403)
+    verifier_caps = json.loads(verifier["capabilities_json"])
+    if not any(cap.get("domain") == "verification" and "verify" in cap.get("operations", [])
+               for cap in verifier_caps):
+        raise LifecycleError("verifier_capability_required",
+                             "Verifier must advertise verification.verify capability", 403)
     final_state = "completed" if decision == "pass" else "failed"
     con.execute(
         """UPDATE cdef_task_runtime SET status=?,verified_by=?,verification_json=?,

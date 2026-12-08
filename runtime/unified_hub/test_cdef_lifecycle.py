@@ -84,6 +84,14 @@ class LifecycleTests(unittest.TestCase):
     def test_output_requires_lease_and_independent_verification(self):
         self.approve()
         lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        with self.assertRaisesRegex(LifecycleError, "invalid_provenance"):
+            complete_task(self.con, "run-1", "prepare", "worker-a",
+                          lease["lease_token"], "attempt-1", {"answer": 42},
+                          self.output_hash({"answer": 42}), "unverified", 103)
+        with self.assertRaisesRegex(LifecycleError, "output_hash_mismatch"):
+            complete_task(self.con, "run-1", "prepare", "worker-a",
+                          lease["lease_token"], "attempt-1", {"answer": 42},
+                          "0" * 64, "analytical", 103)
         result = complete_task(self.con, "run-1", "prepare", "worker-a",
                                lease["lease_token"], "attempt-1", {"answer": 42},
                                self.output_hash({"answer": 42}), "analytical", 103)

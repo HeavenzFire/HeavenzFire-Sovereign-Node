@@ -161,7 +161,7 @@ The optional userscript lives at
 3. Start the Unified Hub on `127.0.0.1:8765`.
 4. On a page you control, highlight only the passage you intend to save.
 5. Open the Tampermonkey menu and choose **HeavenzFire: Capture highlighted text** or **HeavenzFire: Capture as draft task**.
-6. Confirm the preview. The bridge sends the selected text, page title, and page URL path to the local API.
+6. Confirm the preview. The bridge sends the selected text, page title, and page origin (scheme and host) to the local API.
 7. For the draft-task command, confirm a second time to create an inert, approval-required task in the local ledger. The captured passage is explicitly labelled untrusted source material.
 8. Inspect saved records with `GET /v1/browser/captures` and task drafts with `GET /v1/tasks`.
 

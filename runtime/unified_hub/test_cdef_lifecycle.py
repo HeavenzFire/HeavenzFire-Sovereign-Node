@@ -82,6 +82,33 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(LifecycleError, "fresh heartbeat"):
             claim_task(self.con, "run-1", "prepare", "worker-a", 200)
 
+    def test_changed_worker_assignment_invalidates_prior_approval(self):
+        self.approve()
+        new_caps = json.dumps([{"domain": "quantum", "operations": ["bell-ghz"]}])
+        self.con.execute("UPDATE cdef_workers SET capabilities_json=? WHERE worker_id='worker-c'",
+                         (new_caps,))
+        record_decision(self.con, "run-1", self.request["tasks"][0],
+                        {"worker_id": "worker-c", "state": "ONLINE"}, 102)
+        initialize_run(self.con, "run-1", {"assignments": [
+            {"task_id": "prepare", "worker_id": "worker-c", "state": "READY"},
+            {"task_id": "verify", "worker_id": "worker-b", "state": "PENDING"},
+        ]}, 102)
+        row = self.con.execute(
+            "SELECT status,assigned_worker,approval_worker FROM cdef_task_runtime "
+            "WHERE run_id='run-1' AND task_id='prepare'"
+        ).fetchone()
+        self.assertEqual(row["status"], "awaiting_guardian")
+        self.assertEqual(row["assigned_worker"], "worker-c")
+        self.assertIsNone(row["approval_worker"])
+        with self.assertRaisesRegex(LifecycleError, "awaiting_guardian"):
+            claim_task(self.con, "run-1", "prepare", "worker-c", 103)
+        authorize_task(self.con, "run-1", "prepare", "guardian-1",
+                       "reapproved after worker reassignment", 103)
+        self.con.execute("UPDATE cdef_workers SET heartbeat_at=103 WHERE worker_id='worker-c'")
+        self.con.commit()
+        lease = claim_task(self.con, "run-1", "prepare", "worker-c", 103)
+        self.assertEqual(lease["status"], "leased")
+
     def test_dependency_must_be_independently_completed(self):
         self.approve("verify")
         with self.assertRaisesRegex(LifecycleError, "Dependency prepare"):

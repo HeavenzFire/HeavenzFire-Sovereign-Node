@@ -5,6 +5,7 @@
 // @description  Explicitly send highlighted text to the local HeavenzFire Unified Hub.
 // @match        *://*/*
 // @run-at       document-idle
+// @noframes
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
 // @grant        GM_getValue

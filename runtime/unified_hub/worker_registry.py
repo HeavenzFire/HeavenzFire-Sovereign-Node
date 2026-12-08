@@ -111,6 +111,9 @@ def register_worker(con: sqlite3.Connection, payload: Any, timestamp: int) -> di
 
 
 def heartbeat_worker(con: sqlite3.Connection, worker_id: str, timestamp: int) -> bool:
+    # Apply the previous heartbeat's overdue transition before restoring liveness.
+    # This prevents an offline worker from silently retaining approved work.
+    sweep_workers(con, timestamp)
     cur = con.execute(
         """UPDATE cdef_workers SET heartbeat_at=?,state='ONLINE',missed_heartbeats=0
            WHERE worker_id=?""",

@@ -9,6 +9,7 @@ from cdef_lifecycle import (
     ensure_lifecycle_tables, initialize_run, runtime_snapshot, verify_task, verify_audit_chain, audit_head,
 )
 from guardian import ensure_guardian_tables, record_decision
+from verification_service import task_input_fingerprint
 
 
 class LifecycleTests(unittest.TestCase):
@@ -141,11 +142,14 @@ class LifecycleTests(unittest.TestCase):
                           self.output_hash({"answer": 43}), "analytical", 104)
         self.assertEqual(idempotency_conflict.exception.code, "idempotency_conflict")
         with self.assertRaisesRegex(LifecycleError, "differ from executing worker"):
-            verify_task(self.con, "run-1", "prepare", "worker-a", "pass", {"check": "self"}, 105)
+            verify_task(self.con, "run-1", "prepare", "worker-a",
+                        task_input_fingerprint(self.request["tasks"][0]), {"answer": 42}, 105)
         with self.assertRaisesRegex(LifecycleError, "verification.verify"):
-            verify_task(self.con, "run-1", "prepare", "worker-c", "pass", {"check": "wrong capability"}, 105)
+            verify_task(self.con, "run-1", "prepare", "worker-c",
+                        task_input_fingerprint(self.request["tasks"][0]), {"answer": 42}, 105)
         verified = verify_task(self.con, "run-1", "prepare", "worker-b",
-                                "pass", {"method": "exact comparison", "passed": True}, 106)
+                               task_input_fingerprint(self.request["tasks"][0]),
+                               {"answer": 42}, 106)
         self.assertEqual(verified["status"], "completed")
         self.assertEqual(runtime_snapshot(self.con, "run-1")["tasks"][0]["status"], "completed")
 
@@ -274,8 +278,12 @@ class LifecycleTests(unittest.TestCase):
         output = {"answer": 42}
         complete_task(self.con, "run-1", "prepare", "worker-a", lease["lease_token"],
                       "fail-case", output, self.output_hash(output), "analytical", 103)
-        verify_task(self.con, "run-1", "prepare", "worker-b", "fail",
-                    {"reason": "independent mismatch"}, 104)
+        checked = verify_task(
+            self.con, "run-1", "prepare", "worker-b",
+            task_input_fingerprint(self.request["tasks"][0]), {"answer": 43}, 104,
+        )
+        self.assertEqual(checked["status"], "failed")
+        self.assertFalse(checked["match"])
         states = {item["task_id"]: item["status"]
                   for item in runtime_snapshot(self.con, "run-1")["tasks"]}
         self.assertEqual(states["prepare"], "failed")
@@ -338,3 +346,30 @@ class LifecycleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_independent_replay_mismatch_fails_task_and_blocks_descendants(self):
+        self.approve()
+        lease = self.claim("worker-a", 102)
+        output = {"answer": 42}
+        complete_task(self.con, "run-1", "prepare", "worker-a", lease["lease_token"],
+                      "mismatch-case", output, self.output_hash(output), "analytical", 103)
+        checked = verify_task(
+            self.con, "run-1", "prepare", "worker-b",
+            task_input_fingerprint(self.request["tasks"][0]),
+            {"answer": 43}, 104,
+        )
+        self.assertEqual(checked["status"], "failed")
+        self.assertFalse(checked["match"])
+        states = {item["task_id"]: item["status"]
+                  for item in runtime_snapshot(self.con, "run-1")["tasks"]}
+        self.assertEqual(states["verify"], "upstream_blocked")
+
+    def test_replay_with_different_input_fingerprint_is_rejected(self):
+        self.approve()
+        lease = self.claim("worker-a", 102)
+        output = {"answer": 42}
+        complete_task(self.con, "run-1", "prepare", "worker-a", lease["lease_token"],
+                      "input-mismatch", output, self.output_hash(output), "analytical", 103)
+        with self.assertRaisesRegex(LifecycleError, "exact task inputs"):
+            verify_task(self.con, "run-1", "prepare", "worker-b",
+                        "0" * 64, output, 104)

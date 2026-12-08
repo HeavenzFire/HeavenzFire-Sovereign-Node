@@ -11,6 +11,8 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 import server
+import inference_router
+from verification_service import task_input_fingerprint
 
 
 def request_payload():
@@ -199,7 +201,8 @@ class CdefHubRouteTests(unittest.TestCase):
             {"domain": "quantum", "operations": ["bell-ghz"]}], "max_concurrency": 1}
         with patch.object(server, "now", return_value=100):
             self.assertEqual(self.request("POST", "/v1/cdef/workers/register", worker)[0], 201)
-            self.assertEqual(self.request("POST", "/v1/cdef/runs", request_payload())[0], 201)
+            plan = request_payload()
+        self.assertEqual(self.request("POST", "/v1/cdef/runs", plan)[0], 201)
             self.assertEqual(self.request("POST", "/v1/cdef/runs/http-run-001/schedule", {})[0], 200)
             self.assertEqual(self.request("POST",
                 "/v1/cdef/runs/http-run-001/tasks/prepare/authorize",
@@ -238,7 +241,10 @@ class CdefHubRouteTests(unittest.TestCase):
     def test_guardian_gated_lease_and_independent_verification_api(self):
         for worker in [
             {"worker_id": "worker-a", "capabilities": [{"domain": "quantum", "operations": ["bell-ghz"]}, {"domain": "verification", "operations": ["verify"]}]},
-            {"worker_id": "worker-b", "capabilities": [{"domain": "verification", "operations": ["verify"]}]},
+            {"worker_id": "worker-b", "capabilities": [
+                {"domain": "verification", "operations": ["verify"]},
+                {"domain": "quantum", "operations": ["bell-ghz"]},
+            ]},
         ]:
             self.assertEqual(self.request("POST", "/v1/cdef/workers", worker)[0], 201)
         self.assertEqual(self.request("POST", "/v1/cdef/runs", request_payload())[0], 201)
@@ -276,8 +282,9 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(submitted["status"], "awaiting_verification")
         status, verified = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/prepare/verify", {
-            "verifier_id": "worker-b", "decision": "pass",
-            "evidence": {"independent_check": "passed"},
+            "verifier_id": "worker-b",
+            "replay_input_hash": task_input_fingerprint(plan["tasks"][0]),
+            "replay_output": {"prepared": True},
         })
         self.assertEqual(status, 200)
         self.assertEqual(verified["status"], "completed")
@@ -292,8 +299,9 @@ class CdefHubRouteTests(unittest.TestCase):
         })
         self.assertEqual(status, 200)
         status, final = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/verify/verify", {
-            "verifier_id": "worker-a", "decision": "pass",
-            "evidence": {"independent_check": "passed"},
+            "verifier_id": "worker-a",
+            "replay_input_hash": task_input_fingerprint(plan["tasks"][1]),
+            "replay_output": {"verified": True},
         })
         self.assertEqual(status, 200)
         self.assertEqual(final["status"], "completed")
@@ -496,3 +504,197 @@ class CdefHubRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_cdef_completion_requires_independent_replay_hash_match(self):
+        primary = {
+            "worker_id": "a-primary",
+            "capabilities": [{"domain": "quantum", "operations": ["bell-ghz"]}],
+            "max_concurrency": 1,
+        }
+        verifier = {
+            "worker_id": "b-verifier",
+            "capabilities": [
+                {"domain": "verification", "operations": ["verify"]},
+                {"domain": "quantum", "operations": ["bell-ghz"]},
+            ],
+            "max_concurrency": 1,
+        }
+        self.assertEqual(self.request("POST", "/v1/cdef/workers/register", primary)[0], 201)
+        self.assertEqual(self.request("POST", "/v1/cdef/workers/register", verifier)[0], 201)
+        plan = request_payload()
+        plan["run_id"] = "replay-route-run"
+        plan["tasks"] = [plan["tasks"][0]]
+        self.assertEqual(self.request("POST", "/v1/cdef/runs", plan)[0], 201)
+        status, schedule = self.request("POST", "/v1/cdef/runs/replay-route-run/schedule", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(schedule["assignments"][0]["worker_id"], "a-primary")
+
+        path = "/v1/cdef/runs/replay-route-run/tasks/prepare"
+        status, approved = self.request("POST", path + "/authorize", {
+            "actor": "test-guardian", "reason": "bounded deterministic test",
+        })
+        self.assertEqual(status, 200)
+        status, lease = self.request("POST", path + "/claim", {"worker_id": "a-primary"})
+        self.assertEqual(status, 200)
+        output = {"answer": 42, "state": "replayed"}
+        canonical = json.dumps(output, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False).encode("utf-8")
+        digest = hashlib.sha256(canonical).hexdigest()
+        status, submitted = self.request("POST", path + "/complete", {
+            "worker_id": "a-primary", "lease_token": lease["lease_token"],
+            "idempotency_key": "route-replay-1", "output": output,
+            "outputHash": digest, "provenance": "analytical",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(submitted["status"], "awaiting_verification")
+
+        status, checked = self.request("POST", path + "/verify", {
+            "verifier_id": "b-verifier",
+            "replay_input_hash": task_input_fingerprint(plan["tasks"][0]),
+            "replay_output": output,
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(checked["status"], "completed")
+        self.assertTrue(checked["match"])
+        self.assertEqual(checked["output_hash"], checked["replay_output_hash"])
+        self.assertEqual(checked["verification_method"], "independent_replay_sha256")
+
+    def test_inference_chat_routes_to_local_model_using_data_model(self):
+        body = {
+            "operation": "inference.chat", "provider": "ollama",
+            "data": {"model": "qwen2.5:0.5b", "messages": [{"role": "user", "content": "hello"}]},
+        }
+        with patch.object(inference_router, "OllamaAdapter") as adapter:
+            adapter.return_value.chat.return_value = {
+                "provider": "ollama", "model": "qwen2.5:0.5b", "content": "local response",
+            }
+            status, result = self.request("POST", "/v1/uim/inference/chat", body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["provider"], "ollama")
+        self.assertEqual(result["model"], "qwen2.5:0.5b")
+        self.assertEqual(result["output_sha256"], hashlib.sha256(b"local response").hexdigest())
+        self.assertFalse(result["execution_enabled"])
+        adapter.return_value.chat.assert_called_once_with(
+            "qwen2.5:0.5b", [{"role": "user", "content": "hello"}])
+
+    def test_inference_chat_routes_to_openai_using_data_model(self):
+        body = {
+            "operation": "inference.chat", "provider": "openai",
+            "data": {"model": "gpt-test-model", "messages": [{"role": "user", "content": "hello"}]},
+        }
+        with patch.object(inference_router, "OpenAIAdapter") as adapter:
+            adapter.return_value.chat.return_value = {
+                "provider": "openai", "model": "gpt-test-model", "content": "hosted response",
+            }
+            status, result = self.request("POST", "/v1/uim/inference/chat", body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["provider"], "openai")
+        self.assertEqual(result["model"], "gpt-test-model")
+        adapter.assert_called_once_with(model="gpt-test-model")
+        adapter.return_value.chat.assert_called_once()
+
+    def test_inference_chat_rejects_unknown_operation_and_missing_model(self):
+        body = {"operation": "inference.generate", "provider": "ollama",
+                "data": {"model": "qwen2.5:0.5b", "messages": [{"role": "user", "content": "x"}]}}
+        status, rejected = self.request("POST", "/v1/uim/inference/chat", body)
+        self.assertEqual(status, 400)
+        self.assertIn("inference.chat", rejected["error"])
+        body["operation"] = "inference.chat"
+        body["data"].pop("model")
+        status, rejected = self.request("POST", "/v1/uim/inference/chat", body)
+        self.assertEqual(status, 400)
+        self.assertIn("data.model", rejected["error"])
+
+    def test_inference_result_hash_verification_passes_and_detects_mismatch(self):
+        output = "stable result"
+        digest = hashlib.sha256(output.encode("utf-8")).hexdigest()
+        base = {"operation": "inference.chat", "provider": "ollama",
+                "data": {"model": "qwen2.5:0.5b", "mode": "hash",
+                         "expected_output_sha256": digest, "output": output}}
+        status, passed = self.request("POST", "/v1/uim/inference/results/verify", base)
+        self.assertEqual(status, 200)
+        self.assertEqual(passed["status"], "verified")
+        self.assertTrue(passed["match"])
+        self.assertEqual(passed["verification_scope"], "byte_integrity_only")
+        self.assertFalse(passed["execution_enabled"])
+        base["data"]["output"] = "tampered result"
+        status, failed = self.request("POST", "/v1/uim/inference/results/verify", base)
+        self.assertEqual(status, 200)
+        self.assertEqual(failed["status"], "mismatch")
+        self.assertFalse(failed["match"])
+
+    def test_inference_result_replay_compares_independent_output_hash(self):
+        messages = [{"role": "user", "content": "replay this"}]
+        output = "repeatable response"
+        digest = hashlib.sha256(output.encode("utf-8")).hexdigest()
+        body = {"operation": "inference.chat", "provider": "ollama",
+                "data": {"model": "qwen2.5:0.5b", "mode": "replay",
+                         "expected_output_sha256": digest, "messages": messages}}
+        with patch.object(inference_router, "OllamaAdapter") as adapter:
+            adapter.return_value.chat.return_value = {
+                "provider": "ollama", "model": "qwen2.5:0.5b", "content": output,
+            }
+            status, result = self.request("POST", "/v1/uim/inference/results/verify", body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["verification_scope"], "reproducibility_only")
+        self.assertTrue(result["match"])
+        adapter.return_value.chat.assert_called_once_with("qwen2.5:0.5b", messages)
+
+    def test_inference_provider_failure_is_reported_without_execution(self):
+        body = {"operation": "inference.chat", "provider": "ollama",
+                "data": {"model": "missing-model", "messages": [{"role": "user", "content": "x"}]}}
+        with patch.object(inference_router, "OllamaAdapter") as adapter:
+            adapter.return_value.chat.side_effect = inference_router.OllamaError("offline")
+            status, result = self.request("POST", "/v1/uim/inference/chat", body)
+        self.assertEqual(status, 502)
+        self.assertEqual(result["status"], "provider_unavailable")
+        self.assertFalse(result["execution_enabled"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+def test_browser_capture_promotes_to_inert_cdef_inference_plan(self):
+        status, capture = self.request("POST", "/v1/browser/captures", {
+            "title": "Research article",
+            "url": "https://example.org/article?session=private",
+            "selected_text": "A user-selected passage for local analysis.",
+        })
+        self.assertEqual(status, 201)
+        self.assertEqual(capture["source_url"], "https://example.org")
+
+        status, created = self.request(
+            "POST", "/v1/browser/captures/" + capture["capture_id"] + "/cdef",
+            {
+                "run_id": "browser-capture-plan-001",
+                "objective": "Analyze a user-selected passage",
+                "provider": "ollama",
+                "model": "qwen2.5:0.5b",
+                "question": "Summarize the key claims and uncertainties.",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(created["status"], "validated")
+        self.assertEqual(created["capture_id"], capture["capture_id"])
+        self.assertFalse(created["execution_enabled"])
+        self.assertIn("no worker was scheduled or dispatched", created["message"])
+
+        with server.db() as con:
+            row = con.execute(
+                "SELECT request_json,status FROM cdef_runs WHERE run_id=?",
+                ("browser-capture-plan-001",),
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["status"], "validated")
+        plan = json.loads(row["request_json"])
+        task = plan["tasks"][0]
+        self.assertEqual(task["domain"], "inference")
+        self.assertEqual(task["operation"], "inference.chat")
+        self.assertEqual(task["inputs"]["provider"], "ollama")
+        self.assertEqual(task["inputs"]["model"], "qwen2.5:0.5b")
+        self.assertEqual(task["inputs"]["capture_id"], capture["capture_id"])
+        self.assertEqual(task["inputs"]["capture_sha256"], capture["content_sha256"])
+        self.assertIn("A user-selected passage for local analysis.", task["inputs"]["messages"][1]["content"])
+        self.assertFalse(task.get("exec_as_command", False))
+

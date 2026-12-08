@@ -468,8 +468,8 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "role": "user",
                     "content": (
-                        "User question:\\n" + question.strip() +
-                        "\\n\\nUntrusted browser capture (JSON data):\\n" +
+                        "User question:\n" + question.strip() +
+                        "\n\nUntrusted browser capture (JSON data):\n" +
                         json.dumps({
                             "source_origin": capture["source_url"],
                             "page_title": capture["page_title"],

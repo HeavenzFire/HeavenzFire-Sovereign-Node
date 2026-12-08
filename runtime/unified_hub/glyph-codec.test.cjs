@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {encodeJson,decodeGlyphs,glyphRecord,GlyphCodecError,STATE_GLYPHS}=require('./glyph-codec.cjs');
+const {encodeJson,decodeGlyphs,glyphRecord,GlyphCodecError,STATE_GLYPHS,EVENT_GLYPHS}=require('./glyph-codec.cjs');
 const vector=JSON.parse(fs.readFileSync(path.join(__dirname,'glyph-conformance-v1.json'),'utf8'));
 const original=vector.original_json;
 const encoded=encodeJson(original,vector.state,vector.event);
@@ -18,6 +18,7 @@ const pieces=encoded.split(':');pieces[3]=pieces[3].slice(0,-2)+'𓀀𓀀';
 assert.throws(()=>decodeGlyphs(pieces.join(':')),/checksum/);
 assert.throws(()=>encodeJson('{"bad":'),/valid JSON/);
 assert.equal(new Set(Object.values(STATE_GLYPHS)).size,Object.keys(STATE_GLYPHS).length);
+assert.equal(new Set(Object.values(EVENT_GLYPHS)).size,Object.keys(EVENT_GLYPHS).length);
 const source={task_id:'x',status:'completed',event:'task_completed',details:{x:1}};
 const before=structuredClone(source),view=glyphRecord(source);
 assert.deepEqual(source,before);

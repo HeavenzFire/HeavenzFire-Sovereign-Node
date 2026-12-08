@@ -47,6 +47,7 @@ class GuardianTests(unittest.TestCase):
         decision = record_decision(self.con, "run-1", self.task, self.worker, 123)
         self.assertTrue(decision["allowed"])
         self.assertEqual(latest_decision(self.con, "run-1", "t1")["timestamp"], 123)
+        self.assertEqual(latest_decision(self.con, "run-1", "t1")["worker_id"], "worker-a")
 
 
 if __name__ == "__main__":

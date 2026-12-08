@@ -30,6 +30,7 @@ from worker_registry import (WorkerRegistryError, ensure_worker_tables,
 from cdef_lifecycle import (LifecycleError, ensure_lifecycle_tables, initialize_run,
     authorize_task, claim_task, complete_task, verify_task, cancel_task, runtime_snapshot)
 from guardian import ensure_guardian_tables, record_decision
+from glyph_codec import GlyphCodecError, decode_glyphs
 
 DB_PATH = Path(os.environ.get("HF_HUB_DB", str(ROOT / "hub.sqlite3")))
 HOST = os.environ.get("HF_HUB_HOST", "127.0.0.1")
@@ -244,6 +245,19 @@ class Handler(BaseHTTPRequestHandler):
                 ).fetchall()
             return self.send_json(200, {"runs": [cdef_run_dict(r) for r in rows]})
         parts = parsed.path.strip("/").split("/")
+        if len(parts) == 5 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "glyphs":
+            with db() as con:
+                exists = con.execute("SELECT 1 FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()
+                if not exists:
+                    return self.send_json(404, {"error": "cdef_run_not_found"})
+                snapshot = runtime_snapshot(con, parts[3])
+            return self.send_json(200, {
+                "run_id": parts[3],
+                "audit_chain_valid": snapshot["audit_chain_valid"],
+                "glyph_records": [item["glyph"] for item in snapshot["audit_events"]],
+                "copy_export_field": "glyph_record",
+                "restore_endpoint": "/v1/cdef/glyphs/restore",
+            })
         if len(parts) == 5 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "runtime":
             with db() as con:
                 exists = con.execute("SELECT 1 FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()
@@ -294,6 +308,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": str(exc)})
         path = urlparse(self.path).path
         parts = path.strip("/").split("/")
+        if path == "/v1/cdef/glyphs/restore":
+            try:
+                restored = decode_glyphs(body.get("glyph_record"))
+            except GlyphCodecError as exc:
+                return self.send_json(400, {"error": "invalid_glyph_record", "detail": str(exc)})
+            return self.send_json(200, restored)
         if path in ("/v1/cdef/workers", "/v1/cdef/workers/register"):
             try:
                 with db() as con:

@@ -140,6 +140,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_json(self):
         try:
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                raise ValueError("Content-Type must be application/json")
             length = int(self.headers.get("Content-Length", "0"))
             if length < 1 or length > 1_048_576:
                 raise ValueError("body must be 1..1048576 bytes")
@@ -148,13 +151,20 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("JSON object required")
             return obj
         except (ValueError, json.JSONDecodeError) as exc:
-            raise ValueError("invalid JSON request") from exc
+            raise ValueError(str(exc) if str(exc) else "invalid JSON request") from exc
 
     def authorized(self):
-        # Loopback-only development mode can run without a token. If a token is
-        # configured, require constant-time comparison for all non-health routes.
+        # Loopback-only development mode can run without a token. Reject browser
+        # writes originating from another site even in tokenless local mode.
         if not TOKEN:
-            return self.client_address[0] in ("127.0.0.1", "::1")
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                return False
+            origin = self.headers.get("Origin")
+            if origin:
+                expected_origin = "http://" + self.headers.get("Host", "").lower()
+                if not secrets.compare_digest(origin.rstrip("/").lower(), expected_origin):
+                    return False
+            return True
         supplied = self.headers.get("Authorization", "")
         return secrets.compare_digest(supplied, "Bearer " + TOKEN)
 

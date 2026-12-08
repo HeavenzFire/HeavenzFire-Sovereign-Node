@@ -4,7 +4,7 @@ import hashlib
 import json
 import unittest
 from pathlib import Path
-from glyph_codec import GlyphCodecError, decode_glyphs, encode_json, glyph_record
+from glyph_codec import EVENT_GLYPHS, GlyphCodecError, decode_glyphs, encode_json, glyph_record
 
 class GlyphCodecTests(unittest.TestCase):
     def test_round_trip_preserves_exact_json_text(self):
@@ -41,6 +41,7 @@ class GlyphCodecTests(unittest.TestCase):
     def test_state_symbols_are_distinct(self):
         from glyph_codec import STATE_GLYPHS
         self.assertEqual(len(set(STATE_GLYPHS.values())), len(STATE_GLYPHS))
+        self.assertEqual(len(set(EVENT_GLYPHS.values())), len(EVENT_GLYPHS))
 
     def test_glyph_view_does_not_mutate_source_record(self):
         source = {"task_id":"a","status":"completed","event":"task_completed","details":{"v":1}}

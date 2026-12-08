@@ -37,9 +37,9 @@ test('unknown dependency is rejected before scheduling',()=>{assert.throws(()=>t
 (async()=>{
  let failures=0;
  for(const item of cases){
-  try{await item.fn();process.stdout.write('ok - '+item.name+'\\n');}
-  catch(error){failures++;process.stderr.write('not ok - '+item.name+'\\n'+(error.stack||error)+'\\n');}
+  try{await item.fn();process.stdout.write('ok - '+item.name+'\n');}
+  catch(error){failures++;process.stderr.write('not ok - '+item.name+'\n'+(error.stack||error)+'\n');}
  }
- if(failures){process.stderr.write('CDEF Worker Runtime: '+failures+' TESTS FAILED\\n');process.exitCode=1;}
- else process.stdout.write('CDEF Worker Runtime: ALL TESTS PASS\\n');
+ if(failures){process.stderr.write('CDEF Worker Runtime: '+failures+' TESTS FAILED\n');process.exitCode=1;}
+ else process.stdout.write('CDEF Worker Runtime: ALL TESTS PASS\n');
 })();

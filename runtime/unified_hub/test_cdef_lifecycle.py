@@ -45,6 +45,10 @@ class LifecycleTests(unittest.TestCase):
     def tearDown(self):
         self.con.close()
 
+    def approve(self, task="prepare"):
+        return authorize_task(self.con, "run-1", task, "guardian-1",
+                              "approved bounded test operation", 101)
+
     @staticmethod
     def output_hash(value):
         encoded = json.dumps(value, ensure_ascii=False, sort_keys=True,

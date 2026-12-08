@@ -89,7 +89,8 @@ class WorkerRegistryTests(unittest.TestCase):
         workers = list_workers(self.con, 100)
         self.assertEqual([w["worker_id"] for w in find_capable(workers, "quantum", "bell-ghz")],
                          ["worker-a"])
-        self.assertEqual(find_capable(workers, "quantum", "bell-ghz", ["verify"]), [])
+        self.assertEqual([w["worker_id"] for w in find_capable(workers, "quantum", "bell-ghz", ["verify"])], ["worker-a"])
+        self.assertEqual(find_capable(workers, "quantum", "bell-ghz", ["laplace-div"]), [])
         self.assertEqual([w["worker_id"] for w in find_capable(workers, "quantum", "bell-ghz", ["bell-ghz"])],
                          ["worker-a"])
 
@@ -131,10 +132,10 @@ class WorkerRegistryTests(unittest.TestCase):
         self.con.execute("""CREATE TABLE cdef_task_runtime(
             run_id TEXT, task_id TEXT, status TEXT, assigned_worker TEXT, worker_id TEXT,
             lease_hash TEXT, lease_expires INTEGER, approval_actor TEXT, approval_reason TEXT,
-            updated_at INTEGER, PRIMARY KEY(run_id, task_id))""")
+            approval_worker TEXT, updated_at INTEGER, PRIMARY KEY(run_id, task_id))""")
         self.con.execute("""INSERT INTO cdef_task_runtime VALUES(
             'run-1','task-a','leased','worker-a','worker-a','lease-hash',250,
-            'guardian','approved',100)""")
+            'guardian','approved','worker-a',100)""")
         result = sweep_workers(self.con, 281)
         row = self.con.execute("SELECT * FROM cdef_task_runtime").fetchone()
         self.assertEqual(result["offline"], 1)

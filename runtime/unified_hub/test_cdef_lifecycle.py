@@ -90,10 +90,11 @@ class LifecycleTests(unittest.TestCase):
     def test_output_requires_lease_and_independent_verification(self):
         self.approve()
         lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
-        with self.assertRaisesRegex(LifecycleError, "invalid_provenance"):
+        with self.assertRaises(LifecycleError) as invalid_provenance:
             complete_task(self.con, "run-1", "prepare", "worker-a",
                           lease["lease_token"], "attempt-1", {"answer": 42},
                           self.output_hash({"answer": 42}), "unverified", 103)
+        self.assertEqual(invalid_provenance.exception.code, "invalid_provenance")
         with self.assertRaisesRegex(LifecycleError, "output_hash_mismatch"):
             complete_task(self.con, "run-1", "prepare", "worker-a",
                           lease["lease_token"], "attempt-1", {"answer": 42},
@@ -123,10 +124,11 @@ class LifecycleTests(unittest.TestCase):
         self.approve()
         lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
         output = {"result": 12}
-        with self.assertRaisesRegex(LifecycleError, "measurement_evidence_required"):
+        with self.assertRaises(LifecycleError) as missing_measurement:
             complete_task(self.con, "run-1", "prepare", "worker-a",
                           lease["lease_token"], "measured-once", output,
                           self.output_hash(output), "measured", 103)
+        self.assertEqual(missing_measurement.exception.code, "measurement_evidence_required")
 
     def test_worker_global_concurrency_limit_applies_across_runs(self):
         self.approve()

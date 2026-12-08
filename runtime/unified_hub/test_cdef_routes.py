@@ -311,7 +311,7 @@ class CdefHubRouteTests(unittest.TestCase):
         status, listing = self.request("GET", "/v1/browser/captures")
         self.assertEqual(status, 200)
         self.assertEqual(len(listing["captures"]), 1)
-        self.assertEqual(listing["captures"][0]["selected_text"], payload["selected_text"])
+        self.assertEqual(listing["captures"][0]["selected_text"], "Only the highlighted passage is sent.")
 
     def test_browser_capture_promotes_once_to_inert_approved_task_draft(self):
         status, capture = self.request("POST", "/v1/browser/captures", {

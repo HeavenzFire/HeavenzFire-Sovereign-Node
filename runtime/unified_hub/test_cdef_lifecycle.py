@@ -239,8 +239,9 @@ class LifecycleTests(unittest.TestCase):
         output = {"answer": 42}
         complete_task(self.con, "run-1", "prepare", "worker-a", lease["lease_token"],
                       "fail-case", output, self.output_hash(output), "analytical", 103)
-        verify_task(self.con, "run-1", "prepare", "worker-b", "fail",
-                    {"reason": "independent mismatch"}, 104)
+        verify_task(self.con, "run-1", "prepare", "worker-b",
+                    task_input_fingerprint(self.request["tasks"][0]),
+                    {"answer": 43}, 104)
         states = {item["task_id"]: item["status"]
                   for item in runtime_snapshot(self.con, "run-1")["tasks"]}
         self.assertEqual(states["prepare"], "failed")

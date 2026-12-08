@@ -39,6 +39,8 @@ def decode_record(glyphs: str) -> bytes:
     if not isinstance(glyphs, str):
         raise TypeError("glyphs must be a string")
     compact = "".join(char for char in glyphs if not char.isspace())
+    if len(compact) > (_HEADER_SIZE + _MAX_PAYLOAD_BYTES) * 2:
+        raise GlyphRecordError("glyph sequence exceeds HFG-1 size limit")
     if len(compact) % 2:
         raise GlyphRecordError("glyph sequence contains an incomplete byte")
     record = bytearray()

@@ -163,7 +163,8 @@ The optional userscript lives at
 5. Open the Tampermonkey menu and choose **HeavenzFire: Capture highlighted text** or **HeavenzFire: Capture as draft task**.
 6. Confirm the preview. The bridge sends the selected text, page title, and page origin (scheme and host) to the local API.
 7. For the draft-task command, confirm a second time to create an inert, approval-required task in the local ledger. The captured passage is explicitly labelled untrusted source material.
-8. Inspect saved records with `GET /v1/browser/captures` and task drafts with `GET /v1/tasks`.
+8. Choose **HeavenzFire: Analyze latest capture with local Ollama** to review the newest saved passage. The menu checks local Ollama's installed models, asks for confirmation, lets you choose a model and analysis question, then displays the returned text. This analysis does not create a task.
+9. Inspect saved records with `GET /v1/browser/captures` and task drafts with `GET /v1/tasks`.
 
 The bridge is opt-in and passive until a menu command is selected. It does not scrape whole pages, read form fields, monitor browsing, inject page scripts, click controls, or execute model output. A separate confirmation is required to promote a capture into a local task draft; repeat promotions return the same task. It sends only the source origin (scheme and host), discarding the path, query, and fragment, limits selected text to 8,192 characters, and requires a confirmation dialog before each capture. It uses Tampermonkey's privileged `GM_xmlhttpRequest` to reach loopback without enabling permissive CORS on the Hub. Optional bearer tokens are stored in Tampermonkey's extension storage, not in page JavaScript or the repository.
 

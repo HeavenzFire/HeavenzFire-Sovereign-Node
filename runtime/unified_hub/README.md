@@ -14,6 +14,8 @@ This directory contains the local control plane and the first Cross-Domain Execu
 - SQLite-backed worker capability registry with ONLINE/SUSPECT/OFFLINE heartbeat states, explicit recovery, and offline lease release.
 - Deterministic capability matching and persisted proposals; only allowlisted operations are eligible, Guardian decisions are fail-closed, and blocked dependencies cascade.
 - Guardian-gated task lifecycle with live-worker checks, 90-second leases, three-attempt retry ceiling, SHA-256-checked outputs with explicit provenance, independent verification, cancellation, and per-run hash-chained audit events.
+- Contract-bound inference routing for local Ollama or configured OpenAI models; model output remains inert text with SHA-256 integrity metadata.
+- Independent replay verification binds the second worker's result to the exact task input fingerprint and compares canonical output hashes before completion.
 - Optional bearer token via HF_HUB_TOKEN.
 - Tokenless loopback mode validates the configured HF_HUB_ORIGIN against both the request Origin (when present) and Host authority; set HF_HUB_ORIGIN when changing the Hub host or port.
 - No arbitrary task execution or worker dispatch is enabled. Workers claim only Guardian-approved assignments and submit bounded structured results; a separate verifier must attest before a task becomes completed.
@@ -138,7 +140,7 @@ auditable:
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/authorize — require a non-empty Guardian actor and reason.
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/claim — issue a 90-second lease only to the assigned worker with a heartbeat fresher than 90 seconds.
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/complete (and POST /v1/cdef/tasks/{task_id}/complete with `run_id` in the body) — accept a strict JSON object up to 64 KiB using the lease token, idempotency key, matching `outputHash`, and provenance `emulated`, `simulated`, `analytical`, or `measured`.
-- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/verify — require a distinct verifier and a pass/fail decision with structured evidence.
+- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/verify — require a distinct ONLINE verifier with verification and task-specific capabilities, an exact task-input fingerprint, and a second structured output.
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/cancel (and POST /v1/cdef/tasks/{task_id}/cancel with `run_id` in the body) — cancel a non-terminal task and invalidate any active lease.
 - GET /v1/cdef/runs/{run_id}/runtime — inspect task states and the run's audit chain.
 
@@ -176,6 +178,47 @@ node .\bench\cdef-scaling.bench.cjs
 ```
 
 This measures scheduler proposal construction only. It does not measure Python/SQLite HTTP latency, worker execution, end-to-end throughput, energy use, or production concurrency. Results are environment-specific; compare runs on the same machine/runtime and retain the JSON output with the commit SHA. Do not describe tasks/second as completed work or claim a speedup without a measured baseline.
+
+## Independent replay verification (PR #7)
+
+A submitted result now remains `awaiting_verification` until a second, distinct ONLINE worker submits an independent replay result. The verifier must advertise both `verification.verify` and the exact task domain/operation capability; sharing only the generic verification capability is insufficient. The verification service:
+
+- Recomputes the persisted primary output's canonical SHA-256 before trusting it.
+- Binds the replay to a SHA-256 fingerprint of the exact task domain, operation, and inputs.
+- Canonicalizes the verifier's second output and compares its SHA-256 with the primary output hash.
+- Records both hashes, the input fingerprint, verifier identity, method, and decision in the per-run audit chain.
+- Marks the task `completed` only on an exact replay match. A mismatch marks it `failed` and blocks unstarted dependents.
+- Fails closed for operations without an explicit replay policy. The policy currently covers the bounded CDEF operation allowlist; new operations must be added deliberately.
+
+The verification request is sent to the existing route:
+
+```json
+{
+  "verifier_id": "independent-worker",
+  "replay_input_hash": "<sha256 of canonical {domain, operation, inputs}>",
+  "replay_output": {"result": "second independently computed result"}
+}
+```
+
+POST this body to `/v1/cdef/runs/{run_id}/tasks/{task_id}/verify`. The service compares the second output with the persisted first output; callers can calculate the input fingerprint with `verification_service.task_input_fingerprint(task)`. The verifier is responsible for independently re-running the task using the exact plan inputs before submitting its result. This remains a control-plane protocol: the Hub does not launch or dispatch the verifier, execute task code, or infer that a replay actually occurred merely because a worker submitted a payload. Worker identity is registry-level, not cryptographic attestation.
+
+A matching replay establishes exact-output reproducibility for the supplied input fingerprint. It does not establish factual truth, correctness of the underlying algorithm, trusted hardware execution, or physical measurement authenticity. Nondeterministic operations such as model inference may legitimately produce a mismatch; such a task does not become completed under this exact-match policy.
+
+A task is marked `completed` only after independent verification passes. The verifier must be a different registered ONLINE worker with a fresh heartbeat and an explicit `verification.verify` capability. Guardian policy decisions are bound to the exact worker ID; if scheduling changes that assignment, the previous approval is cleared and must be granted again. Result submission must include a canonical-output SHA-256 `outputHash` and a provenance label (`emulated`, `simulated`, `analytical`, or `measured`); mismatched hashes and unknown provenance labels are rejected. The `measured` label additionally requires a structured measured value and unit, but is not itself proof of instrument authenticity. A dependent task cannot be claimed until every dependency is completed. Expired leases can be
+reclaimed up to three total attempts; exhaustion marks the task failed. Lease tokens
+are random, returned once, and stored only as SHA-256 hashes. Claims run under a SQLite
+immediate write transaction, re-check Guardian policy and current worker capabilities,
+and enforce max_concurrency across all runs. Identical result retries are idempotent;
+reusing a key with different output or provenance is rejected.
+
+The audit log is hash-chained per run and runtime snapshots include `audit_chain_valid`, which recomputes the chain and detects edits, internal deletion, and reordering. Tail truncation cannot be proven without an external anchor, so this is tamper-evident rather than immutable storage.
+Guardian decisions are persisted against the exact worker ID and rechecked at claim time; a changed worker assignment invalidates prior approval. Guardian also applies a fail-closed operation allowlist, rejects model-output-to-command promotion, and requires measured evidence for energy claims. Worker IDs are registry identifiers, not cryptographically authenticated device identities. The human approval actor remains a caller-supplied API label, not yet a cryptographically authenticated identity or multi-party policy engine.
+
+**Execution boundary:** the lease authorizes structured result submission only.
+This milestone does not start worker processes, invoke PowerShell/shell, run browser
+actions, or interpret model output as commands. `execution_enabled` remains false.
+A real worker adapter, cryptographic Guardian identity, policy evaluation, external
+audit anchoring, and security review are still required before side-effecting execution.
 
 ## Existing endpoints
 
@@ -227,3 +270,27 @@ This is a browser-to-local-ledger and local-analysis bridge, not a remote browse
 The Guardian policy is fail-closed and records every scheduling decision in SQLite with `plan_id`, `task_id`, `worker_id`, `allowed`, `reason`, and `timestamp`. The scheduler does not mark a task READY unless the operation is allowlisted, the worker is known and ONLINE, and Guardian policy allows it. The allowlist is intentionally narrow and must be changed through reviewed code and tests.
 
 Result completion requires the caller-supplied `outputHash` to equal the SHA-256 digest of canonical JSON output. It also requires one explicit provenance value: `emulated`, `simulated`, `analytical`, or `measured`. Reusing an idempotency key with different output is rejected. These provenance labels classify submitted evidence; they do not independently prove that a physical measurement occurred.
+
+## Contract-bound inference routing and result checks
+
+The unified inference endpoint accepts exactly the `inference.chat` operation and routes to either the local Ollama adapter or the configured OpenAI API adapter. The provider is explicit and the model identifier is mandatory at `data.model`; credentials remain in the Hub process environment and are never accepted from browser/request JSON.
+
+```json
+{
+  "operation": "inference.chat",
+  "provider": "ollama",
+  "data": {
+    "model": "qwen2.5:0.5b",
+    "messages": [{"role": "user", "content": "Summarize this text."}]
+  }
+}
+```
+
+POST to `/v1/uim/inference/chat`. Set `provider` to `openai` to use the hosted OpenAI adapter; its API key must be configured as `OPENAI_API_KEY` on the Hub process and its model must be API-accessible. No key is accepted from the caller. Model output is returned as inert text with an SHA-256 digest; it is never interpreted as a command or tool call.
+
+POST to `/v1/uim/inference/results/verify` using the same `operation`, `provider`, and `data.model`. In `data.mode = "hash"`, supply `data.output` and `data.expected_output_sha256` to independently recompute the output digest. In `data.mode = "replay"`, supply the original `data.messages` and expected digest; the selected provider is called again and the new output digest is compared.
+
+Verification scope is deliberately narrow:
+- `byte_integrity_only` confirms that the supplied output bytes match the expected SHA-256 digest; it does not establish who produced the output or whether it is true.
+- `reproducibility_only` reports whether a replay produced the same output bytes. Model sampling, provider changes, and nondeterminism can produce a mismatch even for a valid original response.
+- Neither check is an independent factual adjudication or proof of physical results. No worker is dispatched and `execution_enabled` remains false.

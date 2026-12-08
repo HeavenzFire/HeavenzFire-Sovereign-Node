@@ -549,8 +549,11 @@ def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
         }
         # Glyphs are a derived view. The persisted JSON and hash-chain inputs
         # above remain unchanged; restoring a glyph returns the original JSON.
-        glyph_source = {**audit_record, "status": current_states.get(event_row["task_id"], "unknown")}
-        audit_record["glyph"] = glyph_record(glyph_source)
+        audit_record["glyph"] = glyph_record(
+            audit_record,
+            state=current_states.get(event_row["task_id"], "unknown"),
+            event=event_row["event"],
+        )
         audit_events.append(audit_record)
     return {
         "run_id": run_id,

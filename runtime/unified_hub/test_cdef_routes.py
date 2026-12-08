@@ -141,6 +141,72 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(listing["workers"][0]["worker_id"], "heartbeat-worker")
 
+    def test_guardian_gated_lease_and_independent_verification_api(self):
+        for worker in [
+            {"worker_id": "worker-a", "capabilities": [{"domain": "classical", "operations": ["prepare"]}]},
+            {"worker_id": "worker-b", "capabilities": [{"domain": "verification", "operations": ["check"]}]},
+        ]:
+            self.assertEqual(self.request("POST", "/v1/cdef/workers", worker)[0], 201)
+        self.assertEqual(self.request("POST", "/v1/cdef/runs", request_payload())[0], 201)
+        status, schedule = self.request("POST", "/v1/cdef/runs/http-run-001/schedule", {})
+        self.assertEqual(status, 200)
+        self.assertEqual([x["worker_id"] for x in schedule["assignments"]], ["worker-a", "worker-b"])
+
+        # Guardian approval is a prerequisite for a worker lease.
+        status, denied = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/prepare/claim",
+                                      {"worker_id": "worker-a"})
+        self.assertEqual(status, 409)
+        self.assertEqual(denied["error"], "task_not_claimable")
+
+        status, approved = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/prepare/authorize",
+                                         {"actor": "guardian", "reason": "approved test workload"})
+        self.assertEqual(status, 200)
+        status, lease = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/prepare/claim",
+                                     {"worker_id": "worker-a"})
+        self.assertEqual(status, 200)
+        self.assertEqual(lease["status"], "leased")
+
+        status, blocked = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/verify/authorize",
+                                       {"actor": "guardian", "reason": "test dependency gate"})
+        self.assertEqual(status, 200)
+        status, denied_dependency = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/verify/claim",
+                                                  {"worker_id": "worker-b"})
+        self.assertEqual(status, 409)
+        self.assertEqual(denied_dependency["error"], "dependencies_incomplete")
+
+        status, submitted = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/prepare/complete", {
+            "worker_id": "worker-a", "lease_token": lease["lease_token"],
+            "idempotency_key": "prepare-once", "output": {"prepared": True},
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(submitted["status"], "awaiting_verification")
+        status, verified = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/prepare/verify", {
+            "verifier_id": "worker-b", "decision": "pass",
+            "evidence": {"independent_check": "passed"},
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(verified["status"], "completed")
+
+        status, lease2 = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/verify/claim",
+                                      {"worker_id": "worker-b"})
+        self.assertEqual(status, 200)
+        status, output2 = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/verify/complete", {
+            "worker_id": "worker-b", "lease_token": lease2["lease_token"],
+            "idempotency_key": "verify-once", "output": {"verified": True},
+        })
+        self.assertEqual(status, 200)
+        status, final = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/verify/verify", {
+            "verifier_id": "worker-a", "decision": "pass",
+            "evidence": {"independent_check": "passed"},
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(final["status"], "completed")
+
+        status, snapshot = self.request("GET", "/v1/cdef/runs/http-run-001/runtime")
+        self.assertEqual(status, 200)
+        self.assertEqual({x["status"] for x in snapshot["tasks"]}, {"completed"})
+        self.assertGreaterEqual(len(snapshot["audit_events"]), 8)
+
 
 if __name__ == "__main__":
     unittest.main()

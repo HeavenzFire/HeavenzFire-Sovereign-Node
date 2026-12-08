@@ -10,6 +10,8 @@ from cdef_lifecycle import (
 )
 from guardian import ensure_guardian_tables, record_decision
 from verification_service import task_input_fingerprint
+from glyph_storage import decode_record
+from cdef_lifecycle import glyph_records
 
 
 class LifecycleTests(unittest.TestCase):
@@ -300,6 +302,31 @@ class LifecycleTests(unittest.TestCase):
             complete_task(self.con, "run-1", "prepare", "worker-a",
                           lease["lease_token"], "same-key", {"answer": 2},
                           self.output_hash({"answer": 2}), "analytical", 104)
+
+
+    def test_audit_events_are_dual_stored_as_reversible_hfg_records(self):
+        self.approve()
+        rows = self.con.execute(
+            """SELECT e.id,e.event_hash,g.format_version,g.glyph_text,
+                      g.payload_sha256,g.payload_bytes
+               FROM cdef_audit_events e
+               JOIN cdef_audit_glyphs g ON g.event_id=e.id
+               WHERE e.run_id=? ORDER BY e.id""",
+            ("run-1",),
+        ).fetchall()
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["format_version"], "HFG-1")
+        recovered = decode_record(row["glyph_text"])
+        self.assertEqual(len(recovered), row["payload_bytes"])
+        recovered_hash = hashlib.sha256(recovered).hexdigest()
+        self.assertEqual(recovered_hash, row["payload_sha256"])
+        self.assertEqual(recovered_hash, row["event_hash"])
+        event_payload = json.loads(recovered.decode("utf-8"))
+        self.assertEqual(event_payload["event"], "guardian_approved")
+        records = glyph_records(self.con, "run-1")
+        self.assertEqual(len(records), 1)
+        self.assertTrue(records[0]["integrity_verified"])
 
 
 if __name__ == "__main__":

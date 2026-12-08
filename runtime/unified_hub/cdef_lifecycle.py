@@ -174,6 +174,10 @@ def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
             raise LifecycleError("attempt_limit_reached", "Task exhausted its retry budget")
         if row["status"] != "approved":
             raise LifecycleError("task_not_claimable", f"Task state is {row['status']}")
+        policy = latest_decision(con, run_id, task_id)
+        if not policy or not policy["allowed"]:
+            reason = policy["reason"] if policy else "GUARDIAN_DECISION_MISSING"
+            raise LifecycleError("guardian_denied", reason, 403)
         if row["assigned_worker"] != worker_id:
             raise LifecycleError("worker_not_assigned", "Worker is not assigned to this task", 403)
         registered = con.execute(
@@ -247,6 +251,16 @@ def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
     if not isinstance(output, dict):
         raise LifecycleError("invalid_output", "output must be a JSON object", 400)
     encoded = _canonical(output)
+    if provenance == "measured":
+        measurement = output.get("measurement")
+        if (not isinstance(measurement, dict) or measurement.get("measured") is not True
+                or isinstance(measurement.get("value"), bool)
+                or not isinstance(measurement.get("value"), (int, float))
+                or measurement.get("value") < 0
+                or not isinstance(measurement.get("unit"), str)
+                or not measurement.get("unit", "").strip()):
+            raise LifecycleError("measurement_evidence_required",
+                                 "measured provenance requires a measured value and unit", 400)
     if len(encoded.encode("utf-8")) > MAX_OUTPUT_BYTES:
         raise LifecycleError("output_too_large", f"output exceeds {MAX_OUTPUT_BYTES} bytes", 413)
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
@@ -279,7 +293,8 @@ def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
         (idempotency_key, encoded, digest, provenance, timestamp, run_id, task_id),
     )
     audit(con, run_id, task_id, timestamp, worker_id, "output_submitted",
-          {"idempotency_key": idempotency_key, "output_hash": digest})
+          {"idempotency_key": idempotency_key, "output_hash": digest,
+           "provenance": provenance})
     con.commit()
     return {"run_id": run_id, "task_id": task_id, "status": "awaiting_verification",
             "output_hash": digest, "idempotent_replay": False}

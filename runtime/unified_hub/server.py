@@ -408,14 +408,19 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("source URL must not contain credentials")
             except ValueError as exc:
                 return self.send_json(400, {"error": str(exc)})
+            # Strip query/fragment at the API boundary as well as in the userscript;
+            # both commonly carry session identifiers or other sensitive values.
+            source_url = parsed_url._replace(query="", fragment="").geturl()
+            clean_title = title.strip()
+            clean_selection = selected_text.strip()
             canonical = json.dumps(
-                {"url": source_url, "title": title, "selected_text": selected_text},
+                {"url": source_url, "title": clean_title, "selected_text": clean_selection},
                 ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
             ).encode("utf-8")
             capture = {
                 "capture_id": str(uuid.uuid4()), "created_at": now(),
                 "source_url": source_url, "source_host": parsed_url.hostname.lower(),
-                "page_title": title.strip(), "selected_text": selected_text.strip(),
+                "page_title": clean_title, "selected_text": clean_selection,
                 "content_sha256": hashlib.sha256(canonical).hexdigest(),
             }
             with db() as con:

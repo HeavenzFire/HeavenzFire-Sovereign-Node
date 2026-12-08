@@ -132,6 +132,7 @@ CDEF audit events are stored in two representations within the same SQLite trans
 - An HFG-1 sidecar encodes the exact canonical audit-event payload as Egyptian Hieroglyph Unicode symbols. Each byte is represented by two glyph tokens.
 - The HFG-1 record contains a format marker, payload length, and SHA-256 digest. Decoding validates framing, length, and digest before returning the original bytes.
 - The sidecar stores the event hash and byte length; the read endpoint verifies the decoded payload digest against both the sidecar digest and the audit event hash.
+- Existing valid audit rows are backfilled during schema initialization; historical rows that fail their existing event-hash check remain unmodified and are reported as incomplete/unverified.
 - Retrieve glyph records with `GET /v1/cdef/runs/{run_id}/glyphs`. The response includes each event's glyph sequence and an `integrity_verified` result.
 
 HFG-1 is reversible encoding, not encryption, compression, or a claim that the sequence is historically meaningful Egyptian writing. Anyone with the format can decode it. Keep JSON as the canonical record; the glyph representation is a portable visual and symbolic companion. Both records are written atomically, so a failed sidecar write rolls back the audit event as well.

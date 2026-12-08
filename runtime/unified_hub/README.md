@@ -170,8 +170,9 @@ The bridge is opt-in and passive until a menu command is selected. It does not s
 - POST /v1/browser/captures — store a user-confirmed selected-text capture with canonical SHA-256 digest; only the source origin is retained; path, query, and fragment are stripped at the API boundary.
 - GET /v1/browser/captures — list the latest 50 local captures.
 - POST /v1/browser/captures/{capture_id}/task — idempotently promote a saved capture to a queued, approval-required local task draft. The draft is inert; no worker runs.
+- POST /v1/browser/captures/{capture_id}/analyze — analyze a saved capture with a named local Ollama model. JSON body: `{"model":"qwen2.5:0.5b","question":"Summarize the key claims."}`; question is optional. The route sends only the stored title, selected text, and origin to loopback Ollama, labels the passage as untrusted in the system message, returns text plus the capture digest, and does not persist model output or create a task.
 
-This is a browser-to-local-ledger bridge, not a remote browser-control or arbitrary execution agent. Captures are stored locally in SQLite and are not sent to a cloud service by this endpoint.
+This is a browser-to-local-ledger and local-analysis bridge, not a remote browser-control or arbitrary execution agent. Captures are stored locally in SQLite. The analysis route calls only the loopback Ollama adapter; it does not call a hosted model provider.
 
 ## Important limitations and security boundary
 

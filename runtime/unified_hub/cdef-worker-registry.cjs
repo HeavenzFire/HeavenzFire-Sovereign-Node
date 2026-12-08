@@ -37,8 +37,10 @@ class WorkerRegistry {
     if (typeof worker_id!=='string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(worker_id)) throw new WorkerRegistryError('INVALID_WORKER','worker_id is required and must be a valid identifier');
     const caps=cleanStringList(capabilities,'capabilities');
     const domainList=cleanStringList(domains,'domains',false);
+    const maxConcurrency=options&&Number.isInteger(options.max_concurrency)?options.max_concurrency:1;
+    if(maxConcurrency<1||maxConcurrency>64)throw new WorkerRegistryError('INVALID_WORKER','max_concurrency must be an integer from 1 to 64');
     const timestamp=this.clock(), prior=this.workers.get(worker_id);
-    const worker={worker_id,capabilities:caps,domains:domainList,state:'ONLINE',registered_at:prior?prior.registered_at:timestamp,last_heartbeat:timestamp,missed_heartbeats:0};
+    const worker={worker_id,capabilities:caps,domains:domainList,max_concurrency:maxConcurrency,state:'ONLINE',registered_at:prior?prior.registered_at:timestamp,last_heartbeat:timestamp,missed_heartbeats:0};
     this.workers.set(worker_id,worker); this._append({type:'worker-upsert',worker});
     return {...worker,capabilities:[...caps],domains:[...domainList]};
   }

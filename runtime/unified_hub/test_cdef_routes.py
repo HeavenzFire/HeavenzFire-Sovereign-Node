@@ -131,7 +131,7 @@ class CdefHubRouteTests(unittest.TestCase):
     def test_worker_heartbeat_and_listing(self):
         worker = {
             "worker_id": "heartbeat-worker",
-            "capabilities": [{"domain": "classical", "operations": ["analyze"]}],
+            "capabilities": [{"domain": "classical", "operations": ["laplace-div"]}],
             "max_concurrency": 1,
         }
         self.assertEqual(self.request("POST", "/v1/cdef/workers", worker)[0], 201)

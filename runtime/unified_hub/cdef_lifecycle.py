@@ -479,6 +479,23 @@ def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
         "SELECT id,task_id,at,actor,event,details_json,previous_hash,event_hash "
         "FROM cdef_audit_events WHERE run_id=? ORDER BY id", (run_id,)
     ).fetchall()
+    audit_events = []
+    for event_row in events:
+        try:
+            details = json.loads(event_row["details_json"])
+            details_invalid = False
+        except (TypeError, json.JSONDecodeError):
+            details = None
+            details_invalid = True
+        audit_events.append({
+            "id": event_row["id"], "task_id": event_row["task_id"],
+            "at": event_row["at"], "actor": event_row["actor"],
+            "event": event_row["event"], "details": details,
+            "details_invalid": details_invalid,
+            "details_raw": event_row["details_json"] if details_invalid else None,
+            "previous_hash": event_row["previous_hash"],
+            "event_hash": event_row["event_hash"],
+        })
     return {
         "run_id": run_id,
         "audit_chain_valid": verify_audit_chain(con, run_id),
@@ -486,13 +503,9 @@ def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
             "task_id": r["task_id"], "status": r["status"],
             "assigned_worker": r["assigned_worker"], "attempts": r["attempts"],
             "max_attempts": r["max_attempts"], "approval_actor": r["approval_actor"],
-            "approval_worker": r["approval_worker"], "lease_expires": r["lease_expires"], "output_hash": r["output_hash"],
-            "provenance": r["provenance"], "verified_by": r["verified_by"],
+            "approval_worker": r["approval_worker"], "lease_expires": r["lease_expires"],
+            "output_hash": r["output_hash"], "provenance": r["provenance"],
+            "verified_by": r["verified_by"],
         } for r in rows],
-        "audit_events": [{
-            "id": e["id"], "task_id": e["task_id"], "at": e["at"],
-            "actor": e["actor"], "event": e["event"],
-            "details": json.loads(e["details_json"]),
-            "previous_hash": e["previous_hash"], "event_hash": e["event_hash"],
-        } for e in events],
+        "audit_events": audit_events,
     }

@@ -40,7 +40,7 @@ class DeterministicScheduler {
     if(!plan||typeof plan!=='object'||Array.isArray(plan)||typeof planId!=='string'||!planId.trim())throw new SchedulerError('INVALID_PLAN','plan_id or run_id is required');
     const tasks=Array.isArray(plan.tasks)?plan.tasks:null;if(!tasks)throw new SchedulerError('INVALID_PLAN','tasks must be an array');
     const order=topoSort(tasks),byId=new Map(tasks.map(t=>[t.task_id,t]));this.sweep(registry,timestamp);
-    const states=new Map(),assignments=[];
+    const states=new Map(),assignments=[];\n    const activeByWorker=new Map();\n    for(const record of this.tasks.values())if(record.state==='READY'&&record.lease&&record.lease.expires_at>timestamp&&record.worker_id)activeByWorker.set(record.worker_id,(activeByWorker.get(record.worker_id)||0)+1);
     for(const id of order){
       const task=byId.get(id),deps=task.dependencies||[],prior=this.tasks.get(id);
       if(prior&&prior.plan_id!==planId)throw new SchedulerError('TASK_ID_CONFLICT','task_id already belongs to another plan: '+id);
@@ -64,13 +64,13 @@ class DeterministicScheduler {
       }
       const existing=this.tasks.get(id);
       if(existing&&existing.state==='READY'&&existing.lease&&existing.lease.expires_at>timestamp){states.set(id,existing.state);assignments.push(this._snapshot(existing));continue;}
-      const candidates=registry.findCapable(task.domain,task.operation,task.required_capabilities||[]);
+      const candidates=registry.findCapable(task.domain,task.operation,task.required_capabilities||[])\n        .filter(worker=>(activeByWorker.get(worker.worker_id)||0)<(Number.isInteger(worker.max_concurrency)?worker.max_concurrency:1));
       if(!candidates.length){const r=this._upsert(id,planId,{state:'PENDING',reason:'NO_CAPABLE_ONLINE_WORKER',worker_id:null,lease:null});states.set(id,r.state);assignments.push(this._snapshot(r));continue;}
       let selected=null,denied=null;
       for(const candidate of candidates){const decision=guardian.evaluate(planId,task,candidate);if(decision.allowed){selected=candidate;break;}denied=decision.reason;}
       if(!selected){const r=this._upsert(id,planId,{state:'BLOCKED',reason:denied||'GUARDIAN_DENIED',worker_id:null,lease:null});states.set(id,r.state);assignments.push(this._snapshot(r));continue;}
       const r=this._upsert(id,planId,{state:'READY',reason:'GUARDIAN_APPROVED',worker_id:selected.worker_id,lease:null});
-      r.attempt+=1;r.lease={lease_id:crypto.randomBytes(32).toString('hex'),issued_at:timestamp,expires_at:timestamp+this.leaseMs};
+      r.attempt+=1;r.lease={lease_id:crypto.randomBytes(32).toString('hex'),issued_at:timestamp,expires_at:timestamp+this.leaseMs};\n      activeByWorker.set(selected.worker_id,(activeByWorker.get(selected.worker_id)||0)+1);
       states.set(id,r.state);assignments.push(this._snapshot(r));
     }
     this.planTasks.set(planId,order);

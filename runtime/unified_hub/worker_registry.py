@@ -174,7 +174,9 @@ def find_capable(workers: list[dict[str, Any]], domain: str, operation: str,
             continue
         if any(cap.get("domain") == domain and operation in cap.get("operations", [])
                for cap in worker.get("capabilities", [])):
-            if capabilities and not set(capabilities).issubset(set(worker.get("capability_labels", []))):
+            advertised = {op for cap in worker.get("capabilities", [])
+                          if cap.get("domain") == domain for op in cap.get("operations", [])}
+            if capabilities and not set(capabilities).issubset(advertised):
                 continue
             matches.append(worker)
     return sorted(matches, key=lambda item: item["worker_id"])

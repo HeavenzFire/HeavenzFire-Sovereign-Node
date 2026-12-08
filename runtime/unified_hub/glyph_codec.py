@@ -23,8 +23,8 @@ STATE_GLYPHS = {
     "unknown": "𓐍",
 }
 EVENT_GLYPHS = {
-    "task_authorized": "𓍿", "guardian_approved": "𓍿", "task_claimed": "𓂡",
-    "task_completed": "𓆑", "lease_issued": "𓂡", "output_submitted": "𓇯", "independent_verification": "𓇼",
+    "guardian_approved": "𓍿", "task_claimed": "𓂡",
+    "task_completed": "𓆑", "lease_issued": "𓎛", "output_submitted": "𓇯", "independent_verification": "𓇼",
     "task_cancelled": "𓈗", "dependency_blocked": "𓊃",
     "lease_expired": "𓏲", "unknown": "𓐍",
 }

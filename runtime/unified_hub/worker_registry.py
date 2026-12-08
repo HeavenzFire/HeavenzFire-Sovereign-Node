@@ -232,6 +232,8 @@ def build_schedule(request: dict[str, Any], workers: list[dict[str, Any]], times
         "run_id": request["run_id"], "assignments": assignments,
         "status": "blocked" if blocked else ("pending" if pending else "ready"),
         "dispatch_enabled": False, "worker_contacted": False,
-        "unschedulable_count": sum(item["reason"] == "NO_CAPABLE_ONLINE_WORKER" for item in assignments),
+        "unschedulable_count": sum(
+            item.get("reason") == "NO_CAPABLE_ONLINE_WORKER" for item in assignments
+        ),
         "blocked_count": blocked,
     }

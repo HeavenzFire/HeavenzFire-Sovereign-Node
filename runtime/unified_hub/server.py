@@ -413,8 +413,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("source URL must not contain credentials")
             except ValueError as exc:
                 return self.send_json(400, {"error": str(exc)})
-            # Strip query/fragment at the API boundary as well as in the userscript;
-            # both commonly carry session identifiers or other sensitive values.
+            # Retain only the source origin at the API boundary as well as in the userscript;
+            # paths, queries, and fragments can contain sensitive identifiers.
             source_url = parsed_url._replace(path="", params="", query="", fragment="").geturl()
             clean_title = title.strip()
             clean_selection = selected_text.strip()

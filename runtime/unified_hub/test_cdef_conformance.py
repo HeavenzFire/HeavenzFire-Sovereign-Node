@@ -54,15 +54,19 @@ class CDEFConformanceTests(unittest.TestCase):
     def test_worker_capacity_scheduling_matches_shared_vectors(self):
         for case in FIXTURE["capacity_scheduling_cases"]:
             with self.subTest(case=case["name"]):
+                con = sqlite3.connect(":memory:")
+                con.row_factory = sqlite3.Row
+                con.execute("CREATE TABLE cdef_runs(run_id TEXT PRIMARY KEY)")
+                ensure_worker_tables(con)
                 worker = case["worker"]
-                register_worker(self.con, {
+                register_worker(con, {
                     "worker_id": worker["worker_id"],
                     "capabilities": [{"domain": worker["domain"],
                                       "operations": [worker["operation"]]}],
                     "max_concurrency": worker["max_concurrency"],
                     "metadata": {},
                 }, FIXTURE["clock"]["registered_at"])
-                workers = list_workers(self.con, FIXTURE["clock"]["registered_at"])
+                workers = list_workers(con, FIXTURE["clock"]["registered_at"])
                 tasks = [{"task_id": task_id, "domain": worker["domain"],
                           "operation": worker["operation"], "dependencies": []}
                          for task_id in case["tasks"]]
@@ -78,6 +82,7 @@ class CDEFConformanceTests(unittest.TestCase):
                               if item["worker_id"] is None]
                 self.assertEqual(len(assigned), case["expected_assigned_count"])
                 self.assertEqual(len(unassigned), case["expected_unassigned_count"])
+                con.close()
 
     def test_capability_matching_and_ordering(self):
         workers = list_workers(self.con, FIXTURE["clock"]["registered_at"])

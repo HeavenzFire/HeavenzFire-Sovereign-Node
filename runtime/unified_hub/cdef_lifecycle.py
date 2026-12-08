@@ -13,6 +13,7 @@ from typing import Any
 
 from guardian import latest_decision
 from verification_service import VerificationError, verify_replay
+from glyph_storage import GlyphRecordError, decode_record, encode_record
 
 LEASE_SECONDS = 90
 MAX_ATTEMPTS = 3
@@ -54,6 +55,14 @@ def ensure_lifecycle_tables(con: sqlite3.Connection) -> None:
       event TEXT NOT NULL, details_json TEXT NOT NULL,
       previous_hash TEXT NOT NULL, event_hash TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS cdef_audit_glyphs (
+      event_id INTEGER PRIMARY KEY,
+      format_version TEXT NOT NULL,
+      glyph_text TEXT NOT NULL,
+      payload_sha256 TEXT NOT NULL,
+      payload_bytes INTEGER NOT NULL,
+      FOREIGN KEY(event_id) REFERENCES cdef_audit_events(id) ON DELETE CASCADE
+    );
     CREATE INDEX IF NOT EXISTS idx_cdef_runtime_run_status
       ON cdef_task_runtime(run_id, status);
     """)
@@ -78,11 +87,21 @@ def audit(con: sqlite3.Connection, run_id: str, task_id: str | None,
         "previous_hash": previous_hash,
     }
     digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
-    con.execute(
+    canonical_payload = _canonical(payload).encode("utf-8")
+    cursor = con.execute(
         """INSERT INTO cdef_audit_events(run_id,task_id,at,actor,event,
            details_json,previous_hash,event_hash) VALUES(?,?,?,?,?,?,?,?)""",
         (run_id, task_id, timestamp, actor, event, _canonical(details),
          previous_hash, digest),
+    )
+    # JSON remains canonical and authoritative; HFG-1 is a reversible,
+    # checksummed second representation written in the same SQLite transaction.
+    con.execute(
+        """INSERT INTO cdef_audit_glyphs
+           (event_id,format_version,glyph_text,payload_sha256,payload_bytes)
+           VALUES(?,?,?,?,?)""",
+        (cursor.lastrowid, "HFG-1", encode_record(canonical_payload),
+         digest, len(canonical_payload)),
     )
 
 
@@ -521,6 +540,40 @@ def verify_audit_chain(con: sqlite3.Connection, run_id: str,
                 or not secrets.compare_digest(previous_hash, expected_head)):
             return False
     return True
+
+
+def glyph_records(con: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
+    """Return glyph sidecars and verify they decode to their audit event hash."""
+    rows = con.execute(
+        """SELECT g.event_id,g.format_version,g.glyph_text,g.payload_sha256,
+                  g.payload_bytes,e.event_hash,e.event
+           FROM cdef_audit_glyphs g
+           JOIN cdef_audit_events e ON e.id=g.event_id
+           WHERE e.run_id=? ORDER BY g.event_id""",
+        (run_id,),
+    ).fetchall()
+    records = []
+    for row in rows:
+        try:
+            payload = decode_record(row["glyph_text"])
+            decoded_hash = hashlib.sha256(payload).hexdigest()
+            verified = (
+                len(payload) == row["payload_bytes"]
+                and secrets.compare_digest(decoded_hash, row["payload_sha256"])
+                and secrets.compare_digest(decoded_hash, row["event_hash"])
+            )
+        except (GlyphRecordError, TypeError):
+            verified = False
+        records.append({
+            "event_id": row["event_id"],
+            "event": row["event"],
+            "format_version": row["format_version"],
+            "glyph_text": row["glyph_text"],
+            "payload_sha256": row["payload_sha256"],
+            "payload_bytes": row["payload_bytes"],
+            "integrity_verified": verified,
+        })
+    return records
 
 
 def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:

@@ -89,7 +89,7 @@
 Brimo, you surround me with fire;  
 I become unharmed and strong.  
 May every evil depart from me;  
-I stand firm, I reign.
+I hold my ground; I reign.
 
 No curse binds me;  
 no darkness holds me.  
@@ -157,7 +157,7 @@ in light and in freedom.
 | Ουδέν σκότος με κρατεί | Oudén skótos me krateí | No darkness holds me |
 | Εγώ κρατώ, εγώ βασιλεύω | Egó krató, egó vasileúo | I stand firm; I reign |
 | Αποτροπαία, φύλαξέ με | Apotropéa, fýlaxé me | O averting/protective one, guard me |
-| Αήττητος και ελεύθερος μένω | Aít titos kai eléftheros méno | I remain undefeated and free |
+| Αήττητος και ελεύθερος μένω | Aíttitos kai eléftheros méno | I remain undefeated and free |
 
 **Grammar and performance note:** Greek adjectives agree in grammatical gender. The masculine forms *άτρωτος, ισχυρός, αήττητος, ελεύθερος* are used in this singable draft. A feminine vocalist or speaker can use *άτρωτη, ισχυρή, αήττητη, ελεύθερη*. The phrase *Αποτροπαία* is a poetic invocation (“protective / averting evil”); it is not presented here as a verified historical title from the recording.
 

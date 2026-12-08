@@ -328,6 +328,20 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertTrue(records[0]["integrity_verified"])
 
+        # Simulate a pre-HFG database row: migration should backfill its sidecar.
+        self.con.execute("DELETE FROM cdef_audit_glyphs WHERE event_id=?", (row["id"],))
+        ensure_lifecycle_tables(self.con)
+        self.assertEqual(len(glyph_records(self.con, "run-1")), 1)
+        self.assertTrue(glyph_records(self.con, "run-1")[0]["integrity_verified"])
+
+        # Corrupted glyph data must be surfaced as unverified, never accepted.
+        damaged = ("𓀁" if row["glyph_text"][0] != "𓀁" else "𓀀") + row["glyph_text"][1:]
+        self.con.execute(
+            "UPDATE cdef_audit_glyphs SET glyph_text=? WHERE event_id=?",
+            (damaged, row["id"]),
+        )
+        self.assertFalse(glyph_records(self.con, "run-1")[0]["integrity_verified"])
+
 
 if __name__ == "__main__":
     unittest.main()

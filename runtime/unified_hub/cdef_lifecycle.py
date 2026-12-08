@@ -1,0 +1,285 @@
+"""Guardian-gated CDEF task lifecycle.
+
+This is a control-plane state machine. It issues bounded leases and accepts
+structured outputs; it does not execute commands or contact worker processes.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import sqlite3
+from typing import Any
+
+LEASE_SECONDS = 60
+MAX_ATTEMPTS = 3
+MAX_OUTPUT_BYTES = 65536
+
+
+class LifecycleError(ValueError):
+    def __init__(self, code: str, message: str, status: int = 409):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+def _canonical(value: Any) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise LifecycleError("invalid_json", f"Value must be strict JSON: {exc}", 400) from exc
+
+
+def ensure_lifecycle_tables(con: sqlite3.Connection) -> None:
+    con.executescript("""
+    CREATE TABLE IF NOT EXISTS cdef_task_runtime (
+      run_id TEXT NOT NULL, task_id TEXT NOT NULL, status TEXT NOT NULL,
+      assigned_worker TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 3,
+      approval_actor TEXT, approval_reason TEXT,
+      lease_hash TEXT, lease_expires INTEGER,
+      idempotency_key TEXT, output_json TEXT, output_hash TEXT,
+      worker_id TEXT, verified_by TEXT, verification_json TEXT,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY(run_id, task_id),
+      FOREIGN KEY(run_id) REFERENCES cdef_runs(run_id)
+    );
+    CREATE TABLE IF NOT EXISTS cdef_audit_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+      task_id TEXT, at INTEGER NOT NULL, actor TEXT NOT NULL,
+      event TEXT NOT NULL, details_json TEXT NOT NULL,
+      previous_hash TEXT NOT NULL, event_hash TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_cdef_runtime_run_status
+      ON cdef_task_runtime(run_id, status);
+    """)
+    con.commit()
+
+
+def audit(con: sqlite3.Connection, run_id: str, task_id: str | None,
+          timestamp: int, actor: str, event: str, details: dict[str, Any]) -> None:
+    previous = con.execute(
+        "SELECT event_hash FROM cdef_audit_events ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    previous_hash = previous["event_hash"] if previous else "0" * 64
+    payload = {
+        "run_id": run_id, "task_id": task_id, "at": timestamp,
+        "actor": actor, "event": event, "details": details,
+        "previous_hash": previous_hash,
+    }
+    digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+    con.execute(
+        """INSERT INTO cdef_audit_events(run_id,task_id,at,actor,event,
+           details_json,previous_hash,event_hash) VALUES(?,?,?,?,?,?,?,?)""",
+        (run_id, task_id, timestamp, actor, event, _canonical(details),
+         previous_hash, digest),
+    )
+
+
+def initialize_run(con: sqlite3.Connection, run_id: str, schedule: dict[str, Any],
+                   timestamp: int) -> None:
+    for item in schedule["assignments"]:
+        con.execute(
+            """INSERT OR IGNORE INTO cdef_task_runtime
+               (run_id,task_id,status,assigned_worker,updated_at)
+               VALUES(?,?,?,?,?)""",
+            (run_id, item["task_id"],
+             "unschedulable" if item["state"] == "unschedulable" else "awaiting_guardian",
+             item["worker_id"], timestamp),
+        )
+    con.commit()
+
+
+def _runtime(con: sqlite3.Connection, run_id: str, task_id: str):
+    row = con.execute(
+        "SELECT * FROM cdef_task_runtime WHERE run_id=? AND task_id=?",
+        (run_id, task_id),
+    ).fetchone()
+    if not row:
+        raise LifecycleError("task_not_initialized", "Task has no persisted schedule/runtime record", 404)
+    return row
+
+
+def authorize_task(con: sqlite3.Connection, run_id: str, task_id: str,
+                   actor: str, reason: str, timestamp: int) -> dict[str, Any]:
+    if not isinstance(actor, str) or not actor.strip() or len(actor) > 128:
+        raise LifecycleError("invalid_guardian_actor", "actor is required (max 128 chars)", 400)
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+        raise LifecycleError("invalid_guardian_reason", "reason is required (max 1000 chars)", 400)
+    row = _runtime(con, run_id, task_id)
+    if row["status"] not in ("awaiting_guardian", "approved"):
+        raise LifecycleError("task_not_approvable", f"Task state is {row['status']}")
+    con.execute(
+        """UPDATE cdef_task_runtime SET status='approved',approval_actor=?,
+           approval_reason=?,updated_at=? WHERE run_id=? AND task_id=?""",
+        (actor.strip(), reason.strip(), timestamp, run_id, task_id),
+    )
+    audit(con, run_id, task_id, timestamp, actor.strip(), "guardian_approved",
+          {"reason": reason.strip()})
+    con.commit()
+    return {"run_id": run_id, "task_id": task_id, "status": "approved",
+            "approval_actor": actor.strip()}
+
+
+def _expire_lease(con: sqlite3.Connection, row: sqlite3.Row,
+                  timestamp: int) -> sqlite3.Row:
+    if row["status"] != "leased" or not row["lease_expires"] or row["lease_expires"] >= timestamp:
+        return row
+    attempts = row["attempts"]
+    next_state = "failed" if attempts >= row["max_attempts"] else "approved"
+    con.execute(
+        """UPDATE cdef_task_runtime SET status=?,lease_hash=NULL,lease_expires=NULL,
+           updated_at=? WHERE run_id=? AND task_id=?""",
+        (next_state, timestamp, row["run_id"], row["task_id"]),
+    )
+    audit(con, row["run_id"], row["task_id"], timestamp, "system",
+          "lease_expired", {"attempts": attempts, "next_state": next_state})
+    con.commit()
+    return _runtime(con, row["run_id"], row["task_id"])
+
+
+def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
+               worker_id: str, timestamp: int) -> dict[str, Any]:
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise LifecycleError("invalid_worker", "worker_id is required", 400)
+    row = _expire_lease(con, _runtime(con, run_id, task_id), timestamp)
+    if row["status"] != "approved":
+        raise LifecycleError("task_not_claimable", f"Task state is {row['status']}")
+    if row["assigned_worker"] != worker_id:
+        raise LifecycleError("worker_not_assigned", "Worker is not assigned to this task", 403)
+    run = con.execute("SELECT request_json FROM cdef_runs WHERE run_id=?", (run_id,)).fetchone()
+    request = json.loads(run["request_json"])
+    task = next(t for t in request["tasks"] if t["task_id"] == task_id)
+    for dependency in task["dependencies"]:
+        dep = _runtime(con, run_id, dependency)
+        if dep["status"] != "completed":
+            raise LifecycleError("dependencies_incomplete", f"Dependency {dependency} is {dep['status']}")
+    if row["attempts"] >= row["max_attempts"]:
+        raise LifecycleError("attempt_limit_reached", "Task exhausted its retry budget")
+    token = secrets.token_urlsafe(32)
+    expires = timestamp + LEASE_SECONDS
+    attempts = row["attempts"] + 1
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    con.execute(
+        """UPDATE cdef_task_runtime SET status='leased',attempts=?,lease_hash=?,
+           lease_expires=?,worker_id=?,updated_at=? WHERE run_id=? AND task_id=?""",
+        (attempts, token_hash, expires, worker_id, timestamp, run_id, task_id),
+    )
+    audit(con, run_id, task_id, timestamp, worker_id, "lease_issued",
+          {"attempt": attempts, "lease_expires": expires})
+    con.commit()
+    return {"run_id": run_id, "task_id": task_id, "worker_id": worker_id,
+            "status": "leased", "lease_token": token, "lease_expires": expires,
+            "attempt": attempts, "execution_enabled": False,
+            "note": "Lease authorizes structured result submission only; it does not execute code."}
+
+
+def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
+                  worker_id: str, lease_token: str, idempotency_key: str,
+                  output: Any, timestamp: int) -> dict[str, Any]:
+    if not isinstance(output, dict):
+        raise LifecycleError("invalid_output", "output must be a JSON object", 400)
+    encoded = _canonical(output)
+    if len(encoded.encode("utf-8")) > MAX_OUTPUT_BYTES:
+        raise LifecycleError("output_too_large", f"output exceeds {MAX_OUTPUT_BYTES} bytes", 413)
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+        raise LifecycleError("invalid_idempotency_key", "idempotency_key is required (max 128 chars)", 400)
+    row = _runtime(con, run_id, task_id)
+    if row["status"] == "awaiting_verification" and row["idempotency_key"] == idempotency_key:
+        return {"run_id": run_id, "task_id": task_id, "status": row["status"],
+                "output_hash": row["output_hash"], "idempotent_replay": True}
+    if row["status"] != "leased":
+        raise LifecycleError("task_not_leased", f"Task state is {row['status']}")
+    if row["lease_expires"] < timestamp:
+        _expire_lease(con, row, timestamp)
+        raise LifecycleError("lease_expired", "Lease expired before completion")
+    token_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
+    if row["worker_id"] != worker_id or not secrets.compare_digest(row["lease_hash"] or "", token_hash):
+        raise LifecycleError("invalid_lease", "Worker or lease token does not match", 403)
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    con.execute(
+        """UPDATE cdef_task_runtime SET status='awaiting_verification',
+           idempotency_key=?,output_json=?,output_hash=?,lease_hash=NULL,
+           lease_expires=NULL,updated_at=? WHERE run_id=? AND task_id=?""",
+        (idempotency_key, encoded, digest, timestamp, run_id, task_id),
+    )
+    audit(con, run_id, task_id, timestamp, worker_id, "output_submitted",
+          {"idempotency_key": idempotency_key, "output_hash": digest})
+    con.commit()
+    return {"run_id": run_id, "task_id": task_id, "status": "awaiting_verification",
+            "output_hash": digest, "idempotent_replay": False}
+
+
+def verify_task(con: sqlite3.Connection, run_id: str, task_id: str,
+                verifier_id: str, decision: str, evidence: dict[str, Any],
+                timestamp: int) -> dict[str, Any]:
+    if not isinstance(verifier_id, str) or not verifier_id.strip():
+        raise LifecycleError("invalid_verifier", "verifier_id is required", 400)
+    if decision not in ("pass", "fail"):
+        raise LifecycleError("invalid_decision", "decision must be pass or fail", 400)
+    if not isinstance(evidence, dict):
+        raise LifecycleError("invalid_evidence", "evidence must be a JSON object", 400)
+    encoded = _canonical(evidence)
+    if len(encoded.encode("utf-8")) > 16384:
+        raise LifecycleError("evidence_too_large", "evidence exceeds 16384 bytes", 413)
+    row = _runtime(con, run_id, task_id)
+    if row["status"] != "awaiting_verification":
+        raise LifecycleError("task_not_verifiable", f"Task state is {row['status']}")
+    if verifier_id == row["worker_id"]:
+        raise LifecycleError("independent_verifier_required", "Verifier must differ from executing worker", 403)
+    final_state = "completed" if decision == "pass" else "failed"
+    con.execute(
+        """UPDATE cdef_task_runtime SET status=?,verified_by=?,verification_json=?,
+           updated_at=? WHERE run_id=? AND task_id=?""",
+        (final_state, verifier_id.strip(), encoded, timestamp, run_id, task_id),
+    )
+    audit(con, run_id, task_id, timestamp, verifier_id.strip(), "independent_verification",
+          {"decision": decision, "output_hash": row["output_hash"], "evidence": evidence})
+    con.commit()
+    return {"run_id": run_id, "task_id": task_id, "status": final_state,
+            "verified_by": verifier_id.strip(), "output_hash": row["output_hash"]}
+
+
+def cancel_task(con: sqlite3.Connection, run_id: str, task_id: str,
+                actor: str, reason: str, timestamp: int) -> dict[str, Any]:
+    row = _runtime(con, run_id, task_id)
+    if row["status"] in ("completed", "failed", "cancelled", "unschedulable"):
+        raise LifecycleError("task_terminal", f"Task state is {row['status']}")
+    if not isinstance(actor, str) or not actor.strip() or not isinstance(reason, str) or not reason.strip():
+        raise LifecycleError("cancellation_reason_required", "actor and reason are required", 400)
+    con.execute(
+        """UPDATE cdef_task_runtime SET status='cancelled',lease_hash=NULL,
+           lease_expires=NULL,updated_at=? WHERE run_id=? AND task_id=?""",
+        (timestamp, run_id, task_id),
+    )
+    audit(con, run_id, task_id, timestamp, actor.strip(), "task_cancelled",
+          {"reason": reason.strip()[:1000]})
+    con.commit()
+    return {"run_id": run_id, "task_id": task_id, "status": "cancelled"}
+
+
+def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
+    rows = con.execute(
+        "SELECT * FROM cdef_task_runtime WHERE run_id=? ORDER BY task_id", (run_id,)
+    ).fetchall()
+    events = con.execute(
+        "SELECT id,task_id,at,actor,event,details_json,previous_hash,event_hash "
+        "FROM cdef_audit_events WHERE run_id=? ORDER BY id", (run_id,)
+    ).fetchall()
+    return {
+        "run_id": run_id,
+        "tasks": [{
+            "task_id": r["task_id"], "status": r["status"],
+            "assigned_worker": r["assigned_worker"], "attempts": r["attempts"],
+            "max_attempts": r["max_attempts"], "approval_actor": r["approval_actor"],
+            "lease_expires": r["lease_expires"], "output_hash": r["output_hash"],
+            "verified_by": r["verified_by"],
+        } for r in rows],
+        "audit_events": [{
+            "id": e["id"], "task_id": e["task_id"], "at": e["at"],
+            "actor": e["actor"], "event": e["event"],
+            "details": json.loads(e["details_json"]),
+            "previous_hash": e["previous_hash"], "event_hash": e["event_hash"],
+        } for e in events],
+    }

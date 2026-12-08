@@ -1,0 +1,105 @@
+"""Lifecycle state-machine tests; no worker process is launched."""
+import json
+import sqlite3
+import unittest
+
+from cdef_lifecycle import (
+    LifecycleError, authorize_task, claim_task, complete_task, cancel_task,
+    ensure_lifecycle_tables, initialize_run, runtime_snapshot, verify_task,
+)
+
+
+class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.con = sqlite3.connect(":memory:")
+        self.con.row_factory = sqlite3.Row
+        self.con.execute("CREATE TABLE cdef_runs(run_id TEXT PRIMARY KEY, request_json TEXT NOT NULL)")
+        self.request = {
+            "tasks": [
+                {"task_id": "prepare", "dependencies": []},
+                {"task_id": "verify", "dependencies": ["prepare"]},
+            ]
+        }
+        self.con.execute("INSERT INTO cdef_runs VALUES(?,?)",
+                         ("run-1", json.dumps(self.request)))
+        ensure_lifecycle_tables(self.con)
+        schedule = {"assignments": [
+            {"task_id": "prepare", "worker_id": "worker-a", "state": "ready"},
+            {"task_id": "verify", "worker_id": "worker-b", "state": "blocked_on_dependencies"},
+        ]}
+        initialize_run(self.con, "run-1", schedule, 100)
+
+    def tearDown(self):
+        self.con.close()
+
+    def approve(self, task="prepare"):
+        return authorize_task(self.con, "run-1", task, "guardian-1",
+                              "approved bounded test operation", 101)
+
+    def test_guardian_approval_is_required_before_claim(self):
+        with self.assertRaisesRegex(LifecycleError, "awaiting_guardian"):
+            claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        self.approve()
+        lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        self.assertEqual(lease["status"], "leased")
+        self.assertFalse(lease["execution_enabled"])
+        self.assertTrue(lease["lease_token"])
+
+    def test_only_assigned_worker_can_claim(self):
+        self.approve()
+        with self.assertRaisesRegex(LifecycleError, "not assigned"):
+            claim_task(self.con, "run-1", "prepare", "worker-b", 102)
+
+    def test_dependency_must_be_independently_completed(self):
+        self.approve("verify")
+        with self.assertRaisesRegex(LifecycleError, "Dependency prepare"):
+            claim_task(self.con, "run-1", "verify", "worker-b", 102)
+
+    def test_output_requires_lease_and_independent_verification(self):
+        self.approve()
+        lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        result = complete_task(self.con, "run-1", "prepare", "worker-a",
+                               lease["lease_token"], "attempt-1", {"answer": 42}, 103)
+        self.assertEqual(result["status"], "awaiting_verification")
+        replay = complete_task(self.con, "run-1", "prepare", "worker-a",
+                               lease["lease_token"], "attempt-1", {"answer": 42}, 104)
+        self.assertTrue(replay["idempotent_replay"])
+        with self.assertRaisesRegex(LifecycleError, "differ from executing worker"):
+            verify_task(self.con, "run-1", "prepare", "worker-a", "pass", {"check": "self"}, 105)
+        verified = verify_task(self.con, "run-1", "prepare", "independent-verifier",
+                                "pass", {"method": "exact comparison", "passed": True}, 106)
+        self.assertEqual(verified["status"], "completed")
+        self.assertEqual(runtime_snapshot(self.con, "run-1")["tasks"][0]["status"], "completed")
+
+    def test_expired_lease_retries_are_bounded(self):
+        self.approve()
+        lease1 = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        lease2 = claim_task(self.con, "run-1", "prepare", "worker-a", lease1["lease_expires"] + 1)
+        self.assertEqual(lease2["attempt"], 2)
+        lease3 = claim_task(self.con, "run-1", "prepare", "worker-a", lease2["lease_expires"] + 1)
+        self.assertEqual(lease3["attempt"], 3)
+        with self.assertRaisesRegex(LifecycleError, "exhausted"):
+            claim_task(self.con, "run-1", "prepare", "worker-a", lease3["lease_expires"] + 1)
+
+    def test_cancellation_invalidates_live_lease(self):
+        self.approve()
+        lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        cancelled = cancel_task(self.con, "run-1", "prepare", "guardian-1", "stop requested", 103)
+        self.assertEqual(cancelled["status"], "cancelled")
+        with self.assertRaisesRegex(LifecycleError, "state is cancelled"):
+            complete_task(self.con, "run-1", "prepare", "worker-a",
+                          lease["lease_token"], "attempt-1", {"answer": 42}, 104)
+
+    def test_audit_chain_links_each_event(self):
+        self.approve()
+        lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        complete_task(self.con, "run-1", "prepare", "worker-a",
+                      lease["lease_token"], "attempt-1", {"answer": 1}, 103)
+        events = runtime_snapshot(self.con, "run-1")["audit_events"]
+        self.assertGreaterEqual(len(events), 3)
+        for previous, current in zip(events, events[1:]):
+            self.assertEqual(current["previous_hash"], previous["event_hash"])
+
+
+if __name__ == "__main__":
+    unittest.main()

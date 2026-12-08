@@ -415,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(400, {"error": str(exc)})
             # Strip query/fragment at the API boundary as well as in the userscript;
             # both commonly carry session identifiers or other sensitive values.
-            source_url = parsed_url._replace(query="", fragment="").geturl()
+            source_url = parsed_url._replace(path="", params="", query="", fragment="").geturl()
             clean_title = title.strip()
             clean_selection = selected_text.strip()
             canonical = json.dumps(

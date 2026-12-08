@@ -195,7 +195,49 @@ class LifecycleTests(unittest.TestCase):
         snapshot = runtime_snapshot(self.con, "run-1")
         states = {item["task_id"]: item["status"] for item in snapshot["tasks"]}
         self.assertEqual(states["prepare"], "cancelled")
-        self.assertEqual(states["verify"], "blocked")
+        self.assertEqual(states["verify"], "upstream_blocked")
+
+    def test_schedule_refresh_does_not_reopen_dependency_blocked_descendant(self):
+        cancel_task(self.con, "run-1", "prepare", "guardian-1", "cancel prerequisite", 101)
+        initialize_run(self.con, "run-1", {"assignments": [
+            {"task_id": "prepare", "worker_id": "worker-a", "state": "READY"},
+            {"task_id": "verify", "worker_id": "worker-b", "state": "READY"},
+        ]}, 102)
+        row = self.con.execute(
+            "SELECT status,assigned_worker FROM cdef_task_runtime "
+            "WHERE run_id='run-1' AND task_id='verify'"
+        ).fetchone()
+        self.assertEqual(row["status"], "upstream_blocked")
+        self.assertIsNone(row["assigned_worker"])
+
+    def test_stale_expiry_observation_cannot_overwrite_committed_completion(self):
+        from cdef_lifecycle import _expire_lease
+        self.approve()
+        lease = self.claim("worker-a", 102)
+        stale_row = self.con.execute(
+            "SELECT * FROM cdef_task_runtime WHERE run_id='run-1' AND task_id='prepare'"
+        ).fetchone()
+        output = {"answer": 73}
+        complete_task(self.con, "run-1", "prepare", "worker-a", lease["lease_token"],
+                      "race-winner", output, self.output_hash(output), "analytical", 103)
+        after = _expire_lease(self.con, stale_row, lease["lease_expires"] + 1)
+        self.assertEqual(after["status"], "awaiting_verification")
+        self.assertFalse(any(
+            event["event"] == "lease_expired"
+            for event in runtime_snapshot(self.con, "run-1")["audit_events"]
+        ))
+
+    def test_retry_exhaustion_cascades_to_dependent_tasks(self):
+        self.approve()
+        lease1 = self.claim("worker-a", 102)
+        lease2 = self.claim("worker-a", lease1["lease_expires"] + 1)
+        lease3 = self.claim("worker-a", lease2["lease_expires"] + 1)
+        with self.assertRaisesRegex(LifecycleError, "exhausted"):
+            self.claim("worker-a", lease3["lease_expires"] + 1)
+        states = {item["task_id"]: item["status"]
+                  for item in runtime_snapshot(self.con, "run-1")["tasks"]}
+        self.assertEqual(states["prepare"], "failed")
+        self.assertEqual(states["verify"], "upstream_blocked")
         self.assertTrue(any(event["event"] == "dependency_blocked"
                             for event in snapshot["audit_events"]))
 
@@ -210,7 +252,7 @@ class LifecycleTests(unittest.TestCase):
         states = {item["task_id"]: item["status"]
                   for item in runtime_snapshot(self.con, "run-1")["tasks"]}
         self.assertEqual(states["prepare"], "failed")
-        self.assertEqual(states["verify"], "blocked")
+        self.assertEqual(states["verify"], "upstream_blocked")
 
     def test_cancellation_invalidates_live_lease(self):
         self.approve()

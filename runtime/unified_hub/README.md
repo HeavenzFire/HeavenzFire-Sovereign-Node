@@ -190,3 +190,28 @@ This is a browser-to-local-ledger and local-analysis bridge, not a remote browse
 The Guardian policy is fail-closed and records every scheduling decision in SQLite with `plan_id`, `task_id`, `worker_id`, `allowed`, `reason`, and `timestamp`. The scheduler does not mark a task READY unless the operation is allowlisted, the worker is known and ONLINE, and Guardian policy allows it. The allowlist is intentionally narrow and must be changed through reviewed code and tests.
 
 Result completion requires the caller-supplied `outputHash` to equal the SHA-256 digest of canonical JSON output. It also requires one explicit provenance value: `emulated`, `simulated`, `analytical`, or `measured`. Reusing an idempotency key with different output is rejected. These provenance labels classify submitted evidence; they do not independently prove that a physical measurement occurred.
+
+
+## Contract-bound inference routing and result checks
+
+The unified inference endpoint accepts exactly the `inference.chat` operation and routes to either the local Ollama adapter or the configured OpenAI API adapter. The provider is explicit and the model identifier is mandatory at `data.model`; credentials remain in the Hub process environment and are never accepted from browser/request JSON.
+
+```json
+{
+  "operation": "inference.chat",
+  "provider": "ollama",
+  "data": {
+    "model": "qwen2.5:0.5b",
+    "messages": [{"role": "user", "content": "Summarize this text."}]
+  }
+}
+```
+
+POST to `/v1/uim/inference/chat`. Set `provider` to `openai` to use the hosted OpenAI adapter; its API key must be configured as `OPENAI_API_KEY` on the Hub process and its model must be API-accessible. No key is accepted from the caller. Model output is returned as inert text with an SHA-256 digest; it is never interpreted as a command or tool call.
+
+POST to `/v1/uim/inference/results/verify` using the same `operation`, `provider`, and `data.model`. In `data.mode = "hash"`, supply `data.output` and `data.expected_output_sha256` to independently recompute the output digest. In `data.mode = "replay"`, supply the original `data.messages` and expected digest; the selected provider is called again and the new output digest is compared.
+
+Verification scope is deliberately narrow:
+- `byte_integrity_only` confirms that the supplied output bytes match the expected SHA-256 digest; it does not establish who produced the output or whether it is true.
+- `reproducibility_only` reports whether a replay produced the same output bytes. Model sampling, provider changes, and nondeterminism can produce a mismatch even for a valid original response.
+- Neither check is an independent factual adjudication or proof of physical results. No worker is dispatched and `execution_enabled` remains false.

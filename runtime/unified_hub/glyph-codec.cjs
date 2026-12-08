@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const FORMAT='HF-CDEF-GLYPH/1';
+const MAX_RECORD_BYTES=160_000;
 const NIBBLES=Array.from('𓀀𓀁𓀂𓀃𓀄𓀅𓀆𓀇𓀈𓀉𓀊𓀋𓀌𓀍𓀎𓀏');
 const NIBBLE_TO_VALUE=new Map(NIBBLES.map((glyph,index)=>[glyph,index]));
 const STATE_GLYPHS=Object.freeze({
@@ -29,7 +30,7 @@ function glyphsToBytes(value){
 function encodeJson(originalJson,state='unknown',event='unknown'){
  if(typeof originalJson!=='string')throw new GlyphCodecError('original_json must be a string');
  const raw=Buffer.from(originalJson,'utf8');
- if(raw.length>1_048_576)throw new GlyphCodecError('record exceeds 1048576 UTF-8 bytes');
+ if(raw.length>MAX_RECORD_BYTES)throw new GlyphCodecError('record exceeds '+MAX_RECORD_BYTES+' UTF-8 bytes');
  let parsed;try{parsed=JSON.parse(originalJson);}catch{throw new GlyphCodecError('original_json must contain valid JSON');}
  if(parsed===null||typeof parsed!=='object')throw new GlyphCodecError('record JSON must be an object or array');
  const sg=STATE_GLYPHS[String(state).toLowerCase()]||STATE_GLYPHS.unknown;
@@ -43,9 +44,10 @@ function decodeGlyphs(glyphRecord){
  const [,sg,eg,payload,expected]=parts;
  if(!Object.values(STATE_GLYPHS).includes(sg)||!Object.values(EVENT_GLYPHS).includes(eg))throw new GlyphCodecError('unknown state or event glyph');
  const raw=glyphsToBytes(payload);
- if(raw.length>1_048_576)throw new GlyphCodecError('restored record exceeds 1048576 UTF-8 bytes');
+ if(raw.length>MAX_RECORD_BYTES)throw new GlyphCodecError('restored record exceeds '+MAX_RECORD_BYTES+' UTF-8 bytes');
  const actual=sha256(raw);if(actual!==expected)throw new GlyphCodecError('glyph payload checksum mismatch');
  const originalJson=raw.toString('utf8');let restored;
+ if(!Buffer.from(originalJson,'utf8').equals(raw))throw new GlyphCodecError('restored payload is not valid UTF-8 JSON');
  try{restored=JSON.parse(originalJson);}catch{throw new GlyphCodecError('restored payload is not valid UTF-8 JSON');}
  if(restored===null||typeof restored!=='object')throw new GlyphCodecError('restored JSON must be an object or array');
  return {format:FORMAT,state_glyph:sg,event_glyph:eg,original_json:originalJson,restored,sha256:actual,integrity:'verified'};

@@ -161,8 +161,12 @@ class Handler(BaseHTTPRequestHandler):
                 return False
             origin = self.headers.get("Origin")
             if origin:
-                expected_origin = "http://" + self.headers.get("Host", "").lower()
-                if not secrets.compare_digest(origin.rstrip("/").lower(), expected_origin):
+                bound_host = self.server.server_address[0]
+                bound_port = self.server.server_address[1]
+                authority = f"[{bound_host}]:{bound_port}" if ":" in bound_host else f"{bound_host}:{bound_port}"
+                expected_origin = ("http://" + authority).lower()
+                supplied_origin = origin.rstrip("/").lower()
+                if not secrets.compare_digest(supplied_origin, expected_origin):
                     return False
             return True
         supplied = self.headers.get("Authorization", "")

@@ -45,8 +45,8 @@ In a second PowerShell window:
       tasks = @(
         @{
           task_id = 'prepare'
-          domain = 'classical'
-          operation = 'prepare'
+          domain = 'quantum'
+          operation = 'bell-ghz'
           inputs = @{ value = 7 }
           dependencies = @()
           verification_profile = 'exact'
@@ -54,7 +54,7 @@ In a second PowerShell window:
         @{
           task_id = 'verify'
           domain = 'verification'
-          operation = 'check'
+          operation = 'verify'
           inputs = @{}
           dependencies = @('prepare')
           verification_profile = 'independent'
@@ -83,16 +83,15 @@ Register a worker using the same local bearer-token boundary as the rest of the 
 
 ```powershell
 $worker = @{
-  worker_id = 'local-classical-1'
-  capabilities = @(
-    @{ domain = 'classical'; operations = @('prepare', 'analyze') }
-  )
-  max_concurrency = 2
-  metadata = @{ runtime = 'local-test' }
+  worker = @(
+  @{ worker_id = 'local-quantum-1'; capabilities = @(@{ domain = 'quantum'; operations = @('bell-ghz') }); max_concurrency = 1; metadata = @{ runtime = 'local-test' } },
+  @{ worker_id = 'local-verifier-1'; capabilities = @(@{ domain = 'verification'; operations = @('verify') }); max_concurrency = 1; metadata = @{ runtime = 'local-test' } }
+)
+foreach ($item in $worker) {
+  Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/cdef/workers/register' -Headers $headers -ContentType 'application/json' -Body ($item | ConvertTo-Json -Depth 10)
 }
-Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/cdef/workers' -Headers $headers -ContentType 'application/json' -Body ($worker | ConvertTo-Json -Depth 10)
 Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8765/v1/cdef/workers' -Headers $headers
-Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/cdef/workers/local-classical-1/heartbeat' -Headers $headers -ContentType 'application/json' -Body '{}'
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/cdef/workers/heartbeat' -Headers $headers -ContentType 'application/json' -Body '{"worker_id":"local-quantum-1"}'
 ```
 
 After registering workers and persisting a CDEF plan, request a schedule proposal:
@@ -106,8 +105,7 @@ The planner matches exact domain/operation capabilities, respects each worker's 
 
 ## Guardian-gated task lifecycle
 
-A schedule proposal initializes task runtime records. Each task starts in `awaiting_guardian`
-(or `unschedulable` when no worker matches). The lifecycle API is explicit and
+A schedule proposal initializes task runtime records. A matched task starts in `awaiting_guardian`; blocked or unassigned tasks remain blocked until the plan or worker registry changes. The lifecycle API is explicit and
 auditable:
 
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/authorize — require a non-empty Guardian actor and reason.
@@ -117,7 +115,7 @@ auditable:
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/cancel (and POST /v1/cdef/tasks/{task_id}/cancel with `run_id` in the body) — cancel a non-terminal task and invalidate any active lease.
 - GET /v1/cdef/runs/{run_id}/runtime — inspect task states and the run's audit chain.
 
-A task is marked `completed` only after independent verification passes. The verifier must be a different registered ONLINE worker with a fresh heartbeat and an explicit `verification.verify` capability. Result submission must include a canonical-output SHA-256 `outputHash` and a provenance label (`emulated`, `simulated`, `analytical`, or `measured`); mismatched hashes and unknown provenance labels are rejected. The `measured` label additionally requires a structured measured value and unit, but is not itself proof of instrument authenticity. A dependent task cannot be claimed until every dependency is completed. Expired leases can be
+A task is marked `completed` only after independent verification passes. The verifier must be a different registered ONLINE worker with a fresh heartbeat and an explicit `verification.verify` capability. Guardian policy decisions are bound to the exact worker ID; if scheduling changes that assignment, the previous approval is cleared and must be granted again. Result submission must include a canonical-output SHA-256 `outputHash` and a provenance label (`emulated`, `simulated`, `analytical`, or `measured`); mismatched hashes and unknown provenance labels are rejected. The `measured` label additionally requires a structured measured value and unit, but is not itself proof of instrument authenticity. A dependent task cannot be claimed until every dependency is completed. Expired leases can be
 reclaimed up to three total attempts; exhaustion marks the task failed. Lease tokens
 are random, returned once, and stored only as SHA-256 hashes. Claims run under a SQLite
 immediate write transaction, re-check Guardian policy and current worker capabilities,
@@ -176,6 +174,6 @@ This is a browser-to-local-ledger bridge, not a remote browser-control or arbitr
 
 ## Guardian and result integrity
 
-The Guardian policy is fail-closed and records every scheduling decision in SQLite with `plan_id`, `task_id`, `allowed`, `reason`, and `timestamp`. The scheduler does not mark a task READY unless the operation is allowlisted, the worker is known and ONLINE, and Guardian policy allows it. The allowlist is intentionally narrow and must be changed through reviewed code and tests.
+The Guardian policy is fail-closed and records every scheduling decision in SQLite with `plan_id`, `task_id`, `worker_id`, `allowed`, `reason`, and `timestamp`. The scheduler does not mark a task READY unless the operation is allowlisted, the worker is known and ONLINE, and Guardian policy allows it. The allowlist is intentionally narrow and must be changed through reviewed code and tests.
 
 Result completion requires the caller-supplied `outputHash` to equal the SHA-256 digest of canonical JSON output. It also requires one explicit provenance value: `emulated`, `simulated`, `analytical`, or `measured`. Reusing an idempotency key with different output is rejected. These provenance labels classify submitted evidence; they do not independently prove that a physical measurement occurred.

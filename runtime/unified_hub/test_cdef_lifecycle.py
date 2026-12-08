@@ -159,6 +159,28 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(LifecycleError, "exhausted"):
             self.claim("worker-a", lease3["lease_expires"] + 1)
 
+    def test_cancelled_prerequisite_blocks_unstarted_descendants(self):
+        cancel_task(self.con, "run-1", "prepare", "guardian-1", "cancel prerequisite", 101)
+        snapshot = runtime_snapshot(self.con, "run-1")
+        states = {item["task_id"]: item["status"] for item in snapshot["tasks"]}
+        self.assertEqual(states["prepare"], "cancelled")
+        self.assertEqual(states["verify"], "blocked")
+        self.assertTrue(any(event["event"] == "dependency_blocked"
+                            for event in snapshot["audit_events"]))
+
+    def test_failed_independent_verification_blocks_dependent_task(self):
+        self.approve()
+        lease = self.claim("worker-a", 102)
+        output = {"answer": 42}
+        complete_task(self.con, "run-1", "prepare", "worker-a", lease["lease_token"],
+                      "fail-case", output, self.output_hash(output), "analytical", 103)
+        verify_task(self.con, "run-1", "prepare", "worker-b", "fail",
+                    {"reason": "independent mismatch"}, 104)
+        states = {item["task_id"]: item["status"]
+                  for item in runtime_snapshot(self.con, "run-1")["tasks"]}
+        self.assertEqual(states["prepare"], "failed")
+        self.assertEqual(states["verify"], "blocked")
+
     def test_cancellation_invalidates_live_lease(self):
         self.approve()
         lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)

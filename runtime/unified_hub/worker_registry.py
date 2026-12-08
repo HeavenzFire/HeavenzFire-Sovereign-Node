@@ -66,6 +66,8 @@ def validate_worker(payload: Any) -> dict[str, Any]:
         for operation in operations:
             if not isinstance(operation, str) or not operation.strip() or len(operation) > 128:
                 raise WorkerRegistryError("operation names must be non-empty strings")
+            if operation.strip() not in ALLOWED_OPERATIONS:
+                raise WorkerRegistryError(f"operation is not Guardian-allowlisted: {operation.strip()}")
             clean_ops.append(operation.strip())
         key = (domain.strip(), tuple(sorted(set(clean_ops))))
         if key in seen:

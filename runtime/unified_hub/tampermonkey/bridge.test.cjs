@@ -13,11 +13,11 @@ function fixture(options = {}) {
   const alerts = [];
   let storedToken = options.token || '';
   let selection = options.selection === undefined ? 'A deliberately selected passage.' : options.selection;
-  let confirmResult = options.confirmResult === undefined ? true : options.confirmResult;
+  let confirmResult = options.confirmResults || (options.confirmResult === undefined ? true : options.confirmResult);
   const sandbox = {
     window: {
       getSelection: () => selection,
-      confirm: () => confirmResult,
+      confirm: () => Array.isArray(confirmResult) ? confirmResult.shift() : confirmResult,
       alert: message => alerts.push(String(message)),
       prompt: options.prompt || (() => 'test-token')
     },
@@ -52,7 +52,7 @@ function command(f, suffix) {
 {
   const f = fixture();
   assert.equal(f.requests.length, 0, 'script load must not contact the Hub');
-  assert.equal(f.commands.size, 3);
+  assert.equal(f.commands.size, 4);
   command(f, 'Capture highlighted text')();
   assert.equal(f.requests.length, 1);
   const req = f.requests[0];
@@ -92,6 +92,37 @@ function command(f, suffix) {
   const clear = fixture({ token: 'old-token', prompt: () => '' });
   command(clear, 'Configure local Hub token')();
   assert.equal(clear.getToken(), '');
+}
+
+{
+  const f = fixture();
+  command(f, 'Capture as draft task')();
+  assert.equal(f.requests.length, 1);
+  f.requests[0].onload({
+    status: 201,
+    responseText: JSON.stringify({ capture_id: 'capture-1', content_sha256: 'b'.repeat(64) })
+  });
+  assert.equal(f.requests.length, 2, 'promotion request follows successful capture');
+  assert.equal(f.requests[1].url,
+    'http://127.0.0.1:8765/v1/browser/captures/capture-1/task');
+  assert.deepEqual(JSON.parse(f.requests[1].data), {});
+  f.requests[1].onload({
+    status: 201,
+    responseText: JSON.stringify({ task: { id: 'draft-1' }, execution_enabled: false })
+  });
+  assert.match(f.alerts.at(-1), /draft-1/);
+  assert.match(f.alerts.at(-1), /Execution enabled: no/);
+}
+
+{
+  const f = fixture({ confirmResults: [true, false] });
+  command(f, 'Capture as draft task')();
+  f.requests[0].onload({
+    status: 201,
+    responseText: JSON.stringify({ capture_id: 'capture-2', content_sha256: 'c'.repeat(64) })
+  });
+  assert.equal(f.requests.length, 1, 'declining task promotion leaves the capture only');
+  assert.match(f.alerts.at(-1), /No task draft was created/);
 }
 
 {

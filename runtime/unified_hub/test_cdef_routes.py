@@ -519,6 +519,7 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(glyph_response["format"], "HFG-1")
         self.assertEqual(glyph_response["storage_mode"], "dual_json_and_glyph")
         self.assertGreaterEqual(glyph_response["record_count"], 3)
+        self.assertEqual(glyph_response["record_count"], glyph_response["event_count"])
         self.assertTrue(glyph_response["all_integrity_verified"])
         for record in glyph_response["records"]:
             recovered = decode_record(record["glyph_text"])

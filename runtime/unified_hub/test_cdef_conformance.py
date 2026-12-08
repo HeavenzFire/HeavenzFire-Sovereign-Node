@@ -4,6 +4,7 @@ import sqlite3
 import unittest
 from pathlib import Path
 
+from contracts import ContractError, validate_execution_request
 from guardian import evaluate_task
 from worker_registry import (
     ensure_worker_tables, find_capable, list_workers, register_worker,
@@ -55,6 +56,35 @@ class CDEFConformanceTests(unittest.TestCase):
                 actual = list_workers(con, registered + case["age_seconds"])[0]["state"]
                 self.assertEqual(actual, case["expected"])
                 con.close()
+
+    def test_dag_order_and_cycle_match_shared_vectors(self):
+        for case in FIXTURE["dag_cases"]:
+            with self.subTest(case=case["name"]):
+                if "expected_error" in case:
+                    request = {
+                        "schema_version": "1.0.0", "run_id": "conformance-dag",
+                        "objective": "Shared DAG vector",
+                        "tasks": [{"task_id": t["task_id"], "domain": "test",
+                                   "operation": "verify", "inputs": {},
+                                   "dependencies": t["dependencies"],
+                                   "verification_profile": "exact"}
+                                  for t in case["tasks"]],
+                    }
+                    with self.assertRaises(ContractError) as raised:
+                        validate_execution_request(request)
+                    self.assertEqual(raised.exception.code, case["expected_error"])
+                else:
+                    request = {
+                        "schema_version": "1.0.0", "run_id": "conformance-dag",
+                        "objective": "Shared DAG vector",
+                        "tasks": [{"task_id": t["task_id"], "domain": "test",
+                                   "operation": "verify", "inputs": {},
+                                   "dependencies": t["dependencies"],
+                                   "verification_profile": "exact"}
+                                  for t in case["tasks"]],
+                    }
+                    result = validate_execution_request(request)
+                    self.assertEqual(result["topological_order"], case["expected_order"])
 
     def test_guardian_decisions_match_shared_vectors(self):
         worker_by_state = {

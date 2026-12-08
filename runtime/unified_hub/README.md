@@ -131,7 +131,7 @@ immediate write transaction, re-check Guardian policy and current worker capabil
 and enforce max_concurrency across all runs. Identical result retries are idempotent;
 reusing a key with different output or provenance is rejected.
 
-The audit log is hash-chained per run and runtime snapshots include `audit_chain_valid`, which recomputes the chain and detects edits, internal deletion, and reordering. Tail truncation cannot be proven without an external anchor, so this is tamper-evident rather than immutable storage.
+The audit log is hash-chained per run and runtime snapshots include `audit_chain_valid`, which recomputes the chain and detects edits, internal deletion, and reordering. The `audit_head()` helper exports the current head for storage in an independent trusted system; `verify_audit_chain(con, run_id, expected_head=...)` detects tail truncation when compared with that externally retained checkpoint. Verification without an external checkpoint cannot prove that the tail was not deleted, so the default snapshot remains tamper-evident rather than immutable storage.
 Guardian decisions are persisted against the exact worker ID and rechecked at claim time; a changed worker assignment invalidates prior approval. Guardian also applies a fail-closed operation allowlist, rejects model-output-to-command promotion, and requires measured evidence for energy claims. Worker IDs are registry identifiers, not cryptographically authenticated device identities. The human approval actor remains a caller-supplied API label, not yet a cryptographically authenticated identity or multi-party policy engine.
 
 **Execution boundary:** the lease authorizes structured result submission only.

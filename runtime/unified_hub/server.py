@@ -35,6 +35,9 @@ DB_PATH = Path(os.environ.get("HF_HUB_DB", str(ROOT / "hub.sqlite3")))
 HOST = os.environ.get("HF_HUB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("HF_HUB_PORT", "8765"))
 TOKEN = os.environ.get("HF_HUB_TOKEN", "")
+# Tokenless loopback mode accepts only this configured origin/Host authority.
+# Override HF_HUB_ORIGIN when using a non-default host or port.
+HUB_ORIGIN = os.environ.get("HF_HUB_ORIGIN", f"http://{HOST}:{PORT}").rstrip("/")
 TASK_STATES = {
     "queued", "running", "checkpointed", "completed", "failed",
     "quota_blocked", "transport_interrupted", "timed_out",
@@ -154,19 +157,19 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError(str(exc) if str(exc) else "invalid JSON request") from exc
 
     def authorized(self):
-        # Loopback-only development mode can run without a token. Reject browser
-        # writes originating from another site even in tokenless local mode.
+        # Tokenless mode is restricted to loopback peers and the configured
+        # Hub authority. Validate both Host and Origin to reject DNS-rebinding
+        # and cross-site browser requests; never derive trust from request Host.
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            return False
+        expected_authority = urlparse(HUB_ORIGIN).netloc.lower()
+        supplied_host = self.headers.get("Host", "").strip().lower()
+        if not expected_authority or not secrets.compare_digest(supplied_host, expected_authority):
+            return False
         if not TOKEN:
-            if self.client_address[0] not in ("127.0.0.1", "::1"):
-                return False
             origin = self.headers.get("Origin")
             if origin:
-                bound_host = self.server.server_address[0]
-                bound_port = self.server.server_address[1]
-                authority = f"[{bound_host}]:{bound_port}" if ":" in bound_host else f"{bound_host}:{bound_port}"
-                expected_origin = ("http://" + authority).lower()
-                supplied_origin = origin.rstrip("/").lower()
-                if not secrets.compare_digest(supplied_origin, expected_origin):
+                if not secrets.compare_digest(origin.rstrip("/").lower(), HUB_ORIGIN.lower()):
                     return False
             return True
         supplied = self.headers.get("Authorization", "")

@@ -1,4 +1,4 @@
-name: UIM and Control Relay Contract Tests
+name: HeavenzFire Parallel Contract Validation
 
 on:
   push:
@@ -18,36 +18,70 @@ on:
 permissions:
   contents: read
 
-# Keep only the newest contract-test run per branch/PR; rapid commits otherwise
-# leave dozens of obsolete queued runs competing with the current validation.
+# Keep the newest validation per branch/PR and avoid stale queued runs.
 concurrency:
-  group: cdef-contract-tests-${{ github.workflow }}-${{ github.ref }}
+  group: heavenzfire-contract-tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  contract-tests:
+  uim-tests:
+    name: Python UIM adapter and registry
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run UIM adapter and registry tests
+      - name: Run UIM tests
         run: python -m unittest discover -s runtime/uim -v
-      - name: Run Unified Hub route tests
+
+  unified-hub-tests:
+    name: Python Unified Hub and lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run Unified Hub tests
         run: python -m unittest discover -s runtime/unified_hub -v
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+
+  commonjs-tests:
+    name: CommonJS worker runtime and shared vectors
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
-      - name: Run CDEF CommonJS worker runtime tests
+      - name: Run worker runtime tests
         run: node runtime/unified_hub/cdef-worker-runtime.test.cjs
-      - name: Run CommonJS shared CDEF conformance vectors
+      - name: Run shared CDEF conformance vectors
         run: node runtime/unified_hub/cdef-conformance.test.cjs
-      - name: Run Tampermonkey local browser bridge tests
+
+  browser-bridge-tests:
+    name: Tampermonkey browser bridge
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Run browser bridge tests
         run: node runtime/unified_hub/tampermonkey/bridge.test.cjs
-      - name: Run relay safety contract tests
+
+  relay-safety-tests:
+    name: Control relay safety contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run relay safety tests
         run: python -m unittest discover -s runtime/control_relay -v

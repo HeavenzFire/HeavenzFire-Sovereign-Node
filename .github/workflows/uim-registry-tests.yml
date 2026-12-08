@@ -18,6 +18,12 @@ on:
 permissions:
   contents: read
 
+# Keep only the newest contract-test run per branch/PR; rapid commits otherwise
+# leave dozens of obsolete queued runs competing with the current validation.
+concurrency:
+  group: cdef-contract-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   contract-tests:
     runs-on: ubuntu-latest

@@ -299,11 +299,11 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertTrue(created["stored"])
         self.assertFalse(created["execution_enabled"])
         self.assertEqual(created["source_host"], "example.com")
-        self.assertEqual(created["source_url"], "https://example.com/docs/page")
+        self.assertEqual(created["source_url"], "https://example.com")
         self.assertEqual(created["page_title"], "Example documentation")
         self.assertEqual(created["selected_text"], "Only the highlighted passage is sent.")
         canonical = json.dumps({
-            "url": "https://example.com/docs/page",
+            "url": "https://example.com",
             "title": "Example documentation",
             "selected_text": "Only the highlighted passage is sent.",
         }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")

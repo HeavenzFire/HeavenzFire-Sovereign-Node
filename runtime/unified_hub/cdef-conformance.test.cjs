@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {WorkerRegistry}=require('./cdef-worker-registry.cjs');
+const {WorkerRegistry,WorkerRegistryError}=require('./cdef-worker-registry.cjs');
 const {Guardian}=require('./cdef-guardian.cjs');
 const {topoSort,SchedulerError}=require('./cdef-scheduler.cjs');
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'cdef-conformance-v1.json'),'utf8'));
@@ -12,6 +12,18 @@ for(const worker of fixture.workers){
   registry.register(worker.worker_id,worker.operations,worker.domains,{max_concurrency:worker.max_concurrency});
 }
 let checks=0;
+for(const test of fixture.worker_capacity_cases){
+  const local=new WorkerRegistry({clock});
+  if(test.expected_valid){
+    const worker=local.register(test.worker_id,['bell-ghz'],['quantum'],test.input);
+    assert.equal(worker.max_concurrency,test.expected,'worker capacity '+test.name);
+    assert.equal(local.get(test.worker_id).max_concurrency,test.expected,'persisted in-memory capacity '+test.name);
+  } else {
+    assert.throws(()=>local.register(test.worker_id,['bell-ghz'],['quantum'],test.input),
+      error=>error instanceof WorkerRegistryError&&error.code===test.error,'worker capacity rejection '+test.name);
+  }
+  checks++;
+}
 for(const test of fixture.capability_queries){
   const actual=registry.findCapable(test.domain,test.operation,test.required).map(w=>w.worker_id);
   assert.deepEqual(actual,test.expected,'capability query '+JSON.stringify(test));

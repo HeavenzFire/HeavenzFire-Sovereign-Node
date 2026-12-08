@@ -33,5 +33,11 @@ jobs:
         run: python -m unittest discover -s runtime/uim -v
       - name: Run Unified Hub route tests
         run: python -m unittest discover -s runtime/unified_hub -v
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Run CDEF CommonJS worker runtime tests
+        run: node runtime/unified_hub/cdef-worker-runtime.test.cjs
       - name: Run relay safety contract tests
         run: python -m unittest discover -s runtime/control_relay -v

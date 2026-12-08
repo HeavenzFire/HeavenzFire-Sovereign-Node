@@ -496,7 +496,7 @@ class CdefHubRouteTests(unittest.TestCase):
         status, restored = self.request("POST", "/v1/cdef/glyphs/restore", {"glyph_record": glyph})
         self.assertEqual(status, 200)
         self.assertEqual(restored["integrity"], "verified")
-        self.assertEqual(restored["restored"]["event"], "task_authorized")
+        self.assertEqual(restored["restored"]["event"], "guardian_approved")
         self.assertEqual(json.loads(restored["original_json"]), restored["restored"])
         status, snapshot = self.request("GET", "/v1/cdef/runs/http-run-001/runtime")
         self.assertEqual(status, 200)

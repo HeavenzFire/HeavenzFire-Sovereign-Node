@@ -123,6 +123,7 @@ class WorkerRegistryTests(unittest.TestCase):
         two = build_schedule(self.request(tasks), [worker_a, worker_b], 100)
         self.assertEqual(one, two)
         self.assertEqual(one["assignments"][0]["worker_id"], "worker-a")
+        self.assertEqual(one["unschedulable_count"], 0)
 
 
     def test_offline_sweep_releases_active_lease(self):

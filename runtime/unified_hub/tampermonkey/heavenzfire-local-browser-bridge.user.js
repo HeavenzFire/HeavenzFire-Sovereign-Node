@@ -104,7 +104,7 @@
           '\nNo browser action or worker execution was performed.');
         return;
       }
-      if (!window.confirm('Create an inert local task draft from this saved passage?\\n' +
+      if (!window.confirm('Create an inert local task draft from this saved passage?\n' +
           'The passage will be marked untrusted and will not be executed.')) {
         window.alert('Capture saved. No task draft was created.');
         return;
@@ -119,7 +119,7 @@
               taskResponse.status + ').');
           }
           window.alert('Local task draft created: ' + taskPayload.task.id +
-            '\\nStatus: queued\\nApproval required: yes\\nExecution enabled: no');
+            '\nStatus: queued\nApproval required: yes\nExecution enabled: no');
         });
     });
   }

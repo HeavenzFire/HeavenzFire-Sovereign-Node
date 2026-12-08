@@ -24,7 +24,7 @@ class CDEFConformanceTests(unittest.TestCase):
                 "worker_id": worker["worker_id"],
                 "capabilities": [{"domain": domain, "operations": worker["operations"]}
                                  for domain in worker["domains"]],
-                "max_concurrency": 2,
+                "max_concurrency": worker.get("max_concurrency", 1),
                 "metadata": {"source": "shared-conformance-fixture"},
             }, FIXTURE["clock"]["registered_at"])
 

@@ -13,6 +13,7 @@ from unittest.mock import patch
 import server
 import inference_router
 from verification_service import task_input_fingerprint
+from glyph_storage import decode_record
 
 
 def request_payload():
@@ -510,6 +511,23 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertTrue(checked["match"])
         self.assertEqual(checked["output_hash"], checked["replay_output_hash"])
         self.assertEqual(checked["verification_method"], "independent_replay_sha256")
+
+        glyph_status, glyph_response = self.request(
+            "GET", "/v1/cdef/runs/replay-route-run/glyphs"
+        )
+        self.assertEqual(glyph_status, 200)
+        self.assertEqual(glyph_response["format"], "HFG-1")
+        self.assertEqual(glyph_response["storage_mode"], "dual_json_and_glyph")
+        self.assertGreaterEqual(glyph_response["record_count"], 3)
+        self.assertEqual(glyph_response["record_count"], glyph_response["event_count"])
+        self.assertTrue(glyph_response["all_integrity_verified"])
+        for record in glyph_response["records"]:
+            recovered = decode_record(record["glyph_text"])
+            self.assertEqual(
+                hashlib.sha256(recovered).hexdigest(),
+                record["payload_sha256"],
+            )
+            self.assertEqual(record["format_version"], "HFG-1")
 
     def test_inference_chat_routes_to_local_model_using_data_model(self):
         body = {

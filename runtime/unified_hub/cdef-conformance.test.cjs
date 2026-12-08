@@ -9,7 +9,7 @@ const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'cdef-conformance-v
 const clock=()=>fixture.clock.registered_at;
 const registry=new WorkerRegistry({clock});
 for(const worker of fixture.workers){
-  registry.register(worker.worker_id,worker.operations,worker.domains);
+  registry.register(worker.worker_id,worker.operations,worker.domains,{max_concurrency:worker.max_concurrency});
 }
 let checks=0;
 for(const test of fixture.capability_queries){

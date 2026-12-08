@@ -34,8 +34,8 @@ class LifecycleTests(unittest.TestCase):
         ])
         ensure_guardian_tables(self.con)
         ensure_lifecycle_tables(self.con)
-        record_decision(self.con, "run-1", self.request["tasks"][0], {"worker_id": "worker-a"}, 100)
-        record_decision(self.con, "run-1", self.request["tasks"][1], {"worker_id": "worker-b"}, 100)
+        record_decision(self.con, "run-1", self.request["tasks"][0], {"worker_id": "worker-a", "state": "ONLINE"}, 100)
+        record_decision(self.con, "run-1", self.request["tasks"][1], {"worker_id": "worker-b", "state": "ONLINE"}, 100)
         schedule = {"assignments": [
             {"task_id": "prepare", "worker_id": "worker-a", "state": "READY"},
             {"task_id": "verify", "worker_id": "worker-b", "state": "PENDING"},

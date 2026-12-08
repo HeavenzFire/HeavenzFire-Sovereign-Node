@@ -81,7 +81,7 @@ In a second PowerShell window:
 
 The shared fixture `cdef-conformance-v1.json` is the common input contract for the Python and CommonJS reference runtimes. Both test suites consume the same vectors for:
 
-- Worker capability matching, required capabilities, deterministic worker ordering, and fixture-declared concurrency capacity.
+- Worker capability matching, required capabilities, deterministic worker ordering, shared worker-capacity validation, and a shared scheduling invariant that prevents assignments from exceeding declared capacity.
 - Heartbeat liveness boundaries at 90 and 180 seconds (strictly greater-than transitions).
 - Guardian allow/deny decisions for allowlist enforcement, command-promotion denial, energy-claim evidence, inference model requirements, and offline workers.
 - Stable DAG ordering and cycle rejection.
@@ -91,7 +91,7 @@ Run both sides from the repository root:
     python -m unittest discover -s runtime/unified_hub -p 'test_cdef_conformance.py' -v
     node runtime/unified_hub/cdef-conformance.test.cjs
 
-These tests establish parity only for the behaviors represented by the shared fixture. They do not establish full runtime equivalence: Python uses SQLite-backed persistence and Guardian lifecycle transitions, while the CommonJS modules remain an in-memory/JSONL reference runtime. Lease, retry, completion, verification, persistence recovery, and HTTP behavior still require additional shared vectors before claiming full conformance. The CommonJS scheduler additionally enforces each registered worker's `max_concurrency` reservation limit (default 1); a dedicated runtime regression test verifies that capacity is released after completion. This concurrency behavior is not yet a shared Python/CommonJS conformance vector. No execution or worker dispatch is enabled by this test suite.
+These tests establish parity only for the behaviors represented by the shared fixture. They do not establish full runtime equivalence: Python uses SQLite-backed persistence and Guardian lifecycle transitions, while the CommonJS modules remain an in-memory/JSONL reference runtime. Lease ownership, expiry, retries, completion, verification, persistence recovery, and HTTP behavior still require additional shared vectors before claiming full conformance. The shared capacity vector checks the maximum number of task assignments per worker; the CommonJS runtime additionally reserves active leases and releases capacity on completion. Python's scheduler produces proposals rather than leased assignments, so lease-reservation behavior is not yet a shared cross-runtime contract. No execution or worker dispatch is enabled by this test suite.
 
 ## Worker registry and schedule proposals
 

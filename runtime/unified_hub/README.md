@@ -155,6 +155,26 @@ actions, or interpret model output as commands. `execution_enabled` remains fals
 A real worker adapter, cryptographic Guardian identity, policy evaluation, external
 audit anchoring, and security review are still required before side-effecting execution.
 
+## Reproducible scheduler scale benchmark
+
+From the repository root, run the non-executing CommonJS planning benchmark:
+
+```powershell
+node .\bench\cdef-scaling.bench.cjs
+```
+
+The default workload measures 100, 500, and 1,000 independent tasks over a deterministic worker pool (maximum 64 concurrent assignments per worker), with one warm-up and five measured repetitions per size. It reports median and p95 planning latency, median tasks/second, worker count, maximum observed worker load, runtime/platform metadata, and invariant checks. It exits non-zero if tasks are dropped, assignment order changes, or any worker exceeds declared capacity.
+
+Optional workload controls:
+
+```powershell
+$env:CDEF_BENCH_SIZES = '100,500,1000,2000'
+$env:CDEF_BENCH_REPEATS = '7'
+node .\bench\cdef-scaling.bench.cjs
+```
+
+This measures scheduler proposal construction only. It does not measure Python/SQLite HTTP latency, worker execution, end-to-end throughput, energy use, or production concurrency. Results are environment-specific; compare runs on the same machine/runtime and retain the JSON output with the commit SHA. Do not describe tasks/second as completed work or claim a speedup without a measured baseline.
+
 ## Existing endpoints
 
 - GET /health — local service health; no secrets returned.

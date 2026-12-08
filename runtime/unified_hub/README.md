@@ -225,3 +225,35 @@ This is a browser-to-local-ledger and local-analysis bridge, not a remote browse
 The Guardian policy is fail-closed and records every scheduling decision in SQLite with `plan_id`, `task_id`, `worker_id`, `allowed`, `reason`, and `timestamp`. The scheduler does not mark a task READY unless the operation is allowlisted, the worker is known and ONLINE, and Guardian policy allows it. The allowlist is intentionally narrow and must be changed through reviewed code and tests.
 
 Result completion requires the caller-supplied `outputHash` to equal the SHA-256 digest of canonical JSON output. It also requires one explicit provenance value: `emulated`, `simulated`, `analytical`, or `measured`. Reusing an idempotency key with different output is rejected. These provenance labels classify submitted evidence; they do not independently prove that a physical measurement occurred.
+
+## CDEF hieroglyph records
+
+The glyph codec is a reversible presentation/export layer for CDEF records.
+The original audit JSON and SHA-256 audit-chain inputs remain canonical and
+unchanged; glyphs are derived views, not replacements for the persisted JSON.
+
+- Task states use distinct hieroglyph symbols (for example: pending, ready,
+  awaiting Guardian, completed, failed, cancelled, and blocked).
+- Audit event kinds have event glyphs; unknown event kinds use a neutral symbol.
+- The payload encodes the exact UTF-8 JSON text as two hieroglyph symbols per
+  byte, with a SHA-256 digest. Whitespace, key order, and Unicode are preserved.
+- The format is versioned as `HF-CDEF-GLYPH/1`; the decoder rejects unknown
+  symbols, malformed UTF-8/JSON, unsupported versions, oversized records,
+  and checksum mismatches.
+
+### Inspect, copy, export, restore
+
+- `GET /v1/cdef/runs/{run_id}/runtime` includes each audit event's derived
+  `glyph` object alongside its untouched JSON fields.
+- `GET /v1/cdef/runs/{run_id}/glyphs` exports the run's glyph records.
+  Copy the `glyph_record` string as a portable text record.
+- `POST /v1/cdef/glyphs/restore` with
+  `{"glyph_record":"HF-CDEF-GLYPH/1:..."}` verifies the digest and returns
+  the exact original JSON string plus the parsed object.
+- Restore is read-only: it does not replay events, alter SQLite, authorize
+  tasks, or execute anything.
+
+Run codec tests:
+
+    python -m unittest discover -s runtime/unified_hub -p 'test_glyph_codec.py' -v
+    node runtime/unified_hub/glyph-codec.test.cjs

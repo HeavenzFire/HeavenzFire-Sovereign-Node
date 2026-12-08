@@ -63,6 +63,8 @@ jobs:
         run: node runtime/unified_hub/cdef-conformance.test.cjs
       - name: Run reversible glyph codec tests
         run: node runtime/unified_hub/glyph-codec.test.cjs
+      - name: Run browser glyph studio codec tests
+        run: node runtime/unified_hub/glyph-studio.test.mjs
       - name: Run CDEF scheduler scale invariants and benchmark
         run: node bench/cdef-scaling.bench.cjs
 

@@ -19,8 +19,8 @@ for(const test of fixture.capability_queries){
 for(const test of fixture.liveness){
   const local=new WorkerRegistry({clock});
   local.register('heartbeat-worker',['bell-ghz'],['quantum']);
-  const actual=local.sweep(fixture.clock.registered_at+test.age_seconds).OFFLINE===1?'OFFLINE':
-    local.sweep(fixture.clock.registered_at+test.age_seconds).SUSPECT===1?'SUSPECT':'ONLINE';
+  const counts=local.sweep(fixture.clock.registered_at+test.age_seconds);
+  const actual=counts.OFFLINE===1?'OFFLINE':counts.SUSPECT===1?'SUSPECT':'ONLINE';
   assert.equal(actual,test.expected,'liveness age '+test.age_seconds);
   checks++;
 }

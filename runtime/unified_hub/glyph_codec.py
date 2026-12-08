@@ -22,7 +22,7 @@ STATE_GLYPHS = {
     "unknown": "𓐍",
 }
 EVENT_GLYPHS = {
-    "task_authorized": "𓍿", "task_claimed": "𓂡",
+    "task_authorized": "𓍿", "guardian_approved": "𓍿", "task_claimed": "𓂡",
     "task_completed": "𓆑", "independent_verification": "𓇼",
     "task_cancelled": "𓈗", "dependency_blocked": "𓊃",
     "lease_expired": "𓏲", "unknown": "𓐍",
@@ -95,11 +95,12 @@ def decode_glyphs(glyph_record: str) -> dict[str, Any]:
         "integrity": "verified",
     }
 
-def glyph_record(record: dict[str, Any]) -> dict[str, Any]:
+def glyph_record(record: dict[str, Any], state: str | None = None,
+                 event: str | None = None) -> dict[str, Any]:
     """Create inspectable glyph metadata while leaving record untouched."""
     original_json = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
-    state = str(record.get("status", record.get("state", "unknown")))
-    event = str(record.get("event", "unknown"))
+    state = str(state if state is not None else record.get("status", record.get("state", "unknown")))
+    event = str(event if event is not None else record.get("event", "unknown"))
     encoded = encode_json(original_json, state, event)
     return {
         "state": state,

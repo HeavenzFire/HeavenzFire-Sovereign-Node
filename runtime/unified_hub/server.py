@@ -293,7 +293,32 @@ class Handler(BaseHTTPRequestHandler):
                     (parts[3], json.dumps(proposal, ensure_ascii=False, sort_keys=True), now()),
                 )
                 con.commit()
+                initialize_run(con, parts[3], proposal, now())
             return self.send_json(200, proposal)
+        if len(parts) == 7 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "tasks":
+            run_id, task_id, action = parts[3], parts[5], parts[6]
+            try:
+                with db() as con:
+                    if action == "authorize":
+                        result = authorize_task(con, run_id, task_id, body.get("actor"),
+                                                body.get("reason"), now())
+                    elif action == "claim":
+                        result = claim_task(con, run_id, task_id, body.get("worker_id"), now())
+                    elif action == "complete":
+                        result = complete_task(con, run_id, task_id, body.get("worker_id"),
+                            body.get("lease_token"), body.get("idempotency_key"),
+                            body.get("output"), now())
+                    elif action == "verify":
+                        result = verify_task(con, run_id, task_id, body.get("verifier_id"),
+                            body.get("decision"), body.get("evidence"), now())
+                    elif action == "cancel":
+                        result = cancel_task(con, run_id, task_id, body.get("actor"),
+                                             body.get("reason"), now())
+                    else:
+                        return self.send_json(404, {"error": "unknown_lifecycle_action"})
+            except LifecycleError as exc:
+                return self.send_json(exc.status, {"error": exc.code, "detail": str(exc)})
+            return self.send_json(200, result)
         if path == "/v1/cdef/runs":
             try:
                 validated = validate_execution_request(body)

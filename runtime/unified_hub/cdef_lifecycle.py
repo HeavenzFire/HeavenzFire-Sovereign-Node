@@ -307,6 +307,50 @@ def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
             "output_hash": digest, "idempotent_replay": False}
 
 
+def cascade_terminal_dependencies(con: sqlite3.Connection, run_id: str,
+                                    timestamp: int) -> int:
+    """Block unstarted descendants when a prerequisite fails or is cancelled."""
+    run = con.execute("SELECT request_json FROM cdef_runs WHERE run_id=?", (run_id,)).fetchone()
+    if not run:
+        return 0
+    tasks = json.loads(run["request_json"]).get("tasks", [])
+    terminal = {"failed", "cancelled", "blocked", "unschedulable"}
+    eligible = {"awaiting_guardian", "pending", "approved", "unschedulable"}
+    changed = 0
+    for _ in range(len(tasks)):
+        rows = {
+            row["task_id"]: row
+            for row in con.execute(
+                "SELECT task_id,status FROM cdef_task_runtime WHERE run_id=?", (run_id,)
+            ).fetchall()
+        }
+        pass_changed = False
+        for task in tasks:
+            row = rows.get(task["task_id"])
+            if not row or row["status"] not in eligible:
+                continue
+            blocked_by = [
+                dep for dep in task.get("dependencies", [])
+                if dep in rows and rows[dep]["status"] in terminal
+            ]
+            if not blocked_by:
+                continue
+            con.execute(
+                """UPDATE cdef_task_runtime SET status='blocked',assigned_worker=NULL,
+                   worker_id=NULL,lease_hash=NULL,lease_expires=NULL,
+                   approval_actor=NULL,approval_reason=NULL,approval_worker=NULL,updated_at=?
+                   WHERE run_id=? AND task_id=?""",
+                (timestamp, run_id, task["task_id"]),
+            )
+            audit(con, run_id, task["task_id"], timestamp, "system:dependency-cascade",
+                  "dependency_blocked", {"blocked_by": sorted(blocked_by)})
+            changed += 1
+            pass_changed = True
+        if not pass_changed:
+            break
+    return changed
+
+
 def verify_task(con: sqlite3.Connection, run_id: str, task_id: str,
                 verifier_id: str, decision: str, evidence: dict[str, Any],
                 timestamp: int) -> dict[str, Any]:
@@ -343,6 +387,7 @@ def verify_task(con: sqlite3.Connection, run_id: str, task_id: str,
     )
     audit(con, run_id, task_id, timestamp, verifier_id.strip(), "independent_verification",
           {"decision": decision, "output_hash": row["output_hash"], "evidence": evidence})
+    cascade_terminal_dependencies(con, run_id, timestamp)
     con.commit()
     return {"run_id": run_id, "task_id": task_id, "status": final_state,
             "verified_by": verifier_id.strip(), "output_hash": row["output_hash"]}
@@ -351,7 +396,7 @@ def verify_task(con: sqlite3.Connection, run_id: str, task_id: str,
 def cancel_task(con: sqlite3.Connection, run_id: str, task_id: str,
                 actor: str, reason: str, timestamp: int) -> dict[str, Any]:
     row = _runtime(con, run_id, task_id)
-    if row["status"] in ("completed", "failed", "cancelled", "unschedulable"):
+    if row["status"] in ("completed", "failed", "cancelled", "blocked", "unschedulable"):
         raise LifecycleError("task_terminal", f"Task state is {row['status']}")
     if not isinstance(actor, str) or not actor.strip() or not isinstance(reason, str) or not reason.strip():
         raise LifecycleError("cancellation_reason_required", "actor and reason are required", 400)
@@ -362,12 +407,13 @@ def cancel_task(con: sqlite3.Connection, run_id: str, task_id: str,
     )
     audit(con, run_id, task_id, timestamp, actor.strip(), "task_cancelled",
           {"reason": reason.strip()[:1000]})
+    cascade_terminal_dependencies(con, run_id, timestamp)
     con.commit()
     return {"run_id": run_id, "task_id": task_id, "status": "cancelled"}
 
 
 def verify_audit_chain(con: sqlite3.Connection, run_id: str) -> bool:
-    """Recompute the per-run event chain and detect edits, deletion, or reordering."""
+    """Recompute the chain; tail truncation needs an external trusted anchor."""
     rows = con.execute(
         "SELECT * FROM cdef_audit_events WHERE run_id=? ORDER BY id", (run_id,)
     ).fetchall()

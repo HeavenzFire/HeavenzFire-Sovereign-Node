@@ -93,12 +93,15 @@ def ensure_lifecycle_tables(con: sqlite3.Connection) -> None:
         digest = hashlib.sha256(encoded_payload).hexdigest()
         if not secrets.compare_digest(digest, row["event_hash"]):
             continue
+        try:
+            glyph_text = encode_record(encoded_payload)
+        except GlyphRecordError:
+            continue
         con.execute(
             """INSERT OR IGNORE INTO cdef_audit_glyphs
                (event_id,format_version,glyph_text,payload_sha256,payload_bytes)
                VALUES(?,?,?,?,?)""",
-            (row["id"], "HFG-1", encode_record(encoded_payload),
-             digest, len(encoded_payload)),
+            (row["id"], "HFG-1", glyph_text, digest, len(encoded_payload)),
         )
     con.commit()
 

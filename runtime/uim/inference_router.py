@@ -20,7 +20,11 @@ _MAX_OUTPUT_CHARS = 32000
 
 
 class InferenceError(ValueError):
-    """Invalid inference contract or provider failure."""
+    """Invalid inference contract."""
+
+
+class InferenceProviderError(RuntimeError):
+    """Provider transport, configuration, or response failure."""
 
 
 def _validate_messages(messages: Any) -> list[dict[str, str]]:
@@ -56,7 +60,7 @@ def _invoke(provider: str, model: str, messages: list[dict[str, str]]) -> dict[s
         else:
             result = OpenAIAdapter(model=model).chat(messages)
     except (OllamaError, OpenAIAdapterError) as exc:
-        raise InferenceError(str(exc)) from None
+        raise InferenceProviderError(str(exc)) from None
     content = result.get("content")
     if not isinstance(content, str) or len(content) > _MAX_OUTPUT_CHARS:
         raise InferenceError("provider returned invalid or oversized text output")

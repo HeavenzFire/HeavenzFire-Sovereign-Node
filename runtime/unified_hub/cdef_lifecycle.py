@@ -321,7 +321,7 @@ def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
                    updated_at=? WHERE run_id=? AND task_id=? AND status='leased'
                    AND lease_expires=? AND attempts=? AND lease_hash=? AND worker_id=?""",
                 (next_state, timestamp, run_id, task_id, row["lease_expires"],
-                 attempts, row["lease_hash"], worker_id),
+                 attempts, row["lease_hash"], row["worker_id"]),
             )
             if expired.rowcount == 1:
                 audit(con, run_id, task_id, timestamp, "system", "lease_expired",

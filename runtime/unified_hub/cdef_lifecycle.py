@@ -92,7 +92,9 @@ def initialize_run(con: sqlite3.Connection, run_id: str, schedule: dict[str, Any
                VALUES(?,?,?,?,?)""",
             (run_id, item["task_id"],
              "blocked" if item["state"] == "BLOCKED" else (
-                 "pending" if item["state"] == "PENDING" else "awaiting_guardian"
+                 "unschedulable" if item["state"] == "PENDING" and not item.get("worker_id") else (
+                     "pending" if item["state"] == "PENDING" else "awaiting_guardian"
+                 )
              ),
              item.get("worker_id"), timestamp),
         )
@@ -120,8 +122,10 @@ def authorize_task(con: sqlite3.Connection, run_id: str, task_id: str,
     if not decision or not decision["allowed"]:
         reason_code = decision["reason"] if decision else "GUARDIAN_DECISION_MISSING"
         raise LifecycleError("guardian_denied", reason_code, 403)
-    if row["status"] not in ("awaiting_guardian", "approved"):
+    if row["status"] not in ("awaiting_guardian", "pending", "approved"):
         raise LifecycleError("task_not_approvable", f"Task state is {row['status']}")
+    if not row["assigned_worker"]:
+        raise LifecycleError("worker_assignment_missing", "Task has no capable worker assignment")
     con.execute(
         """UPDATE cdef_task_runtime SET status='approved',approval_actor=?,
            approval_reason=?,updated_at=? WHERE run_id=? AND task_id=?""",
@@ -263,7 +267,7 @@ def verify_task(con: sqlite3.Connection, run_id: str, task_id: str,
         "SELECT state,heartbeat_at,capabilities_json FROM cdef_workers WHERE worker_id=?",
         (verifier_id.strip(),),
     ).fetchone()
-    if not verifier or verifier["state"] != "active" or timestamp - verifier["heartbeat_at"] > 90:
+    if not verifier or verifier["state"] != "ONLINE" or timestamp - verifier["heartbeat_at"] > 90:
         raise LifecycleError("verifier_not_live", "Verifier must be registered with a fresh heartbeat", 403)
     verifier_caps = json.loads(verifier["capabilities_json"])
     if not any(cap.get("domain") == "verification" and "verify" in cap.get("operations", [])

@@ -82,17 +82,25 @@ In a second PowerShell window:
 Register a worker using the same local bearer-token boundary as the rest of the API. A worker only advertises capabilities; registration does not start a process or grant the worker access to the host.
 
 ```powershell
-$worker = @{
-  worker = @(
-  @{ worker_id = 'local-quantum-1'; capabilities = @(@{ domain = 'quantum'; operations = @('bell-ghz') }); max_concurrency = 1; metadata = @{ runtime = 'local-test' } },
-  @{ worker_id = 'local-verifier-1'; capabilities = @(@{ domain = 'verification'; operations = @('verify') }); max_concurrency = 1; metadata = @{ runtime = 'local-test' } }
+$workers = @(
+  @{
+    worker_id = 'local-quantum-1'
+    capabilities = @(@{ domain = 'quantum'; operations = @('bell-ghz') })
+    max_concurrency = 1
+    metadata = @{ runtime = 'local-test' }
+  },
+  @{
+    worker_id = 'local-verifier-1'
+    capabilities = @(@{ domain = 'verification'; operations = @('verify') })
+    max_concurrency = 1
+    metadata = @{ runtime = 'local-test' }
+  }
 )
-foreach ($item in $worker) {
-  Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/cdef/workers/register' -Headers $headers -ContentType 'application/json' -Body ($item | ConvertTo-Json -Depth 10)
+foreach ($worker in $workers) {
+  Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/cdef/workers/register' -Headers $headers -ContentType 'application/json' -Body ($worker | ConvertTo-Json -Depth 10)
 }
 Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8765/v1/cdef/workers' -Headers $headers
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/cdef/workers/heartbeat' -Headers $headers -ContentType 'application/json' -Body '{"worker_id":"local-quantum-1"}'
-```
 
 After registering workers and persisting a CDEF plan, request a schedule proposal:
 

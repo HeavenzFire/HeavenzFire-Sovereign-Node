@@ -306,7 +306,9 @@ class Handler(BaseHTTPRequestHandler):
                     task = task_by_id[assignment["task_id"]]
                     worker = worker_by_id.get(assignment.get("worker_id"))
                     decision = record_decision(con, parts[3], task, worker, now())
-                    if not decision["allowed"]:
+                    if assignment["state"] == "BLOCKED":
+                        assignment["reason"] = assignment.get("reason") or decision["reason"]
+                    elif not decision["allowed"]:
                         assignment["state"] = "BLOCKED"
                         assignment["reason"] = decision["reason"]
                     elif any(states.get(dep) in ("BLOCKED", "CANCELLED") for dep in task["dependencies"]):

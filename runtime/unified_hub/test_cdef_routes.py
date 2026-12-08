@@ -201,7 +201,8 @@ class CdefHubRouteTests(unittest.TestCase):
             {"domain": "quantum", "operations": ["bell-ghz"]}], "max_concurrency": 1}
         with patch.object(server, "now", return_value=100):
             self.assertEqual(self.request("POST", "/v1/cdef/workers/register", worker)[0], 201)
-            self.assertEqual(self.request("POST", "/v1/cdef/runs", request_payload())[0], 201)
+            plan = request_payload()
+        self.assertEqual(self.request("POST", "/v1/cdef/runs", plan)[0], 201)
             self.assertEqual(self.request("POST", "/v1/cdef/runs/http-run-001/schedule", {})[0], 200)
             self.assertEqual(self.request("POST",
                 "/v1/cdef/runs/http-run-001/tasks/prepare/authorize",
@@ -240,7 +241,10 @@ class CdefHubRouteTests(unittest.TestCase):
     def test_guardian_gated_lease_and_independent_verification_api(self):
         for worker in [
             {"worker_id": "worker-a", "capabilities": [{"domain": "quantum", "operations": ["bell-ghz"]}, {"domain": "verification", "operations": ["verify"]}]},
-            {"worker_id": "worker-b", "capabilities": [{"domain": "verification", "operations": ["verify"]}]},
+            {"worker_id": "worker-b", "capabilities": [
+                {"domain": "verification", "operations": ["verify"]},
+                {"domain": "quantum", "operations": ["bell-ghz"]},
+            ]},
         ]:
             self.assertEqual(self.request("POST", "/v1/cdef/workers", worker)[0], 201)
         self.assertEqual(self.request("POST", "/v1/cdef/runs", request_payload())[0], 201)
@@ -278,8 +282,9 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(submitted["status"], "awaiting_verification")
         status, verified = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/prepare/verify", {
-            "verifier_id": "worker-b", "decision": "pass",
-            "evidence": {"independent_check": "passed"},
+            "verifier_id": "worker-b",
+            "replay_input_hash": task_input_fingerprint(plan["tasks"][0]),
+            "replay_output": {"prepared": True},
         })
         self.assertEqual(status, 200)
         self.assertEqual(verified["status"], "completed")
@@ -294,8 +299,9 @@ class CdefHubRouteTests(unittest.TestCase):
         })
         self.assertEqual(status, 200)
         status, final = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/verify/verify", {
-            "verifier_id": "worker-a", "decision": "pass",
-            "evidence": {"independent_check": "passed"},
+            "verifier_id": "worker-a",
+            "replay_input_hash": task_input_fingerprint(plan["tasks"][1]),
+            "replay_output": {"verified": True},
         })
         self.assertEqual(status, 200)
         self.assertEqual(final["status"], "completed")

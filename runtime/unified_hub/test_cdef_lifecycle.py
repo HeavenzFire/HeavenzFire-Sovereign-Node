@@ -1,11 +1,8 @@
 """Lifecycle state-machine tests; no worker process is launched."""
 import hashlib
-import hashlib
 import json
 import sqlite3
 import unittest
-
-from guardian import ensure_guardian_tables, record_decision
 
 from cdef_lifecycle import (
     LifecycleError, authorize_task, claim_task, complete_task, cancel_task,
@@ -33,7 +30,7 @@ class LifecycleTests(unittest.TestCase):
         self.con.executemany("INSERT INTO cdef_workers VALUES(?,?,?,?)", [
             ("worker-a", "ONLINE", 100, json.dumps([{"domain": "quantum", "operations": ["bell-ghz"]}])),
             ("worker-b", "ONLINE", 100, json.dumps([{"domain": "verification", "operations": ["verify"]}])),
-            ("worker-c", "active", 100, json.dumps([{"domain": "classical", "operations": ["analyze"]}])),
+            ("worker-c", "ONLINE", 100, json.dumps([{"domain": "verification", "operations": ["verify"]}])),
         ])
         ensure_guardian_tables(self.con)
         ensure_lifecycle_tables(self.con)
@@ -47,17 +44,6 @@ class LifecycleTests(unittest.TestCase):
 
     def tearDown(self):
         self.con.close()
-
-    def output_hash(self, value):
-        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-    def approve(self, task="prepare"):
-        task_record = next(item for item in self.request["tasks"] if item["task_id"] == task)
-        assigned = "worker-a" if task == "prepare" else "worker-b"
-        record_decision(self.con, "run-1", task_record, {"worker_id": assigned}, 100)
-        return authorize_task(self.con, "run-1", task, "guardian-1",
-                              "approved bounded test operation", 101)
 
     @staticmethod
     def output_hash(value):

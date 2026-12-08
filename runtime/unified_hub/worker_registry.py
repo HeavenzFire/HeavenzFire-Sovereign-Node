@@ -141,7 +141,8 @@ def sweep_workers(con: sqlite3.Connection, timestamp: int) -> dict[str, int]:
                     """UPDATE cdef_task_runtime SET status='awaiting_guardian',
                        assigned_worker=NULL,worker_id=NULL,lease_hash=NULL,lease_expires=NULL,
                        approval_actor=NULL,approval_reason=NULL,updated_at=?
-                       WHERE assigned_worker=? AND status='leased'""",
+                       WHERE assigned_worker=? AND status IN
+                         ('leased','approved','awaiting_guardian','pending')""",
                     (timestamp, row["worker_id"]),
                 )
                 counts["leases_released"] += cur.rowcount

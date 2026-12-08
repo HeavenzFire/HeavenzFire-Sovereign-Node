@@ -144,10 +144,17 @@ def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
     if not isinstance(worker_id, str) or not worker_id.strip():
         raise LifecycleError("invalid_worker", "worker_id is required", 400)
     row = _expire_lease(con, _runtime(con, run_id, task_id), timestamp)
+    if row["attempts"] >= row["max_attempts"] and row["status"] == "failed":
+        raise LifecycleError("attempt_limit_reached", "Task exhausted its retry budget")
     if row["status"] != "approved":
         raise LifecycleError("task_not_claimable", f"Task state is {row['status']}")
     if row["assigned_worker"] != worker_id:
         raise LifecycleError("worker_not_assigned", "Worker is not assigned to this task", 403)
+    registered = con.execute(
+        "SELECT state,heartbeat_at FROM cdef_workers WHERE worker_id=?", (worker_id,)
+    ).fetchone()
+    if not registered or registered["state"] != "active" or timestamp - registered["heartbeat_at"] > 90:
+        raise LifecycleError("worker_not_live", "Worker is not registered with a fresh heartbeat", 403)
     run = con.execute("SELECT request_json FROM cdef_runs WHERE run_id=?", (run_id,)).fetchone()
     request = json.loads(run["request_json"])
     task = next(t for t in request["tasks"] if t["task_id"] == task_id)
@@ -191,6 +198,8 @@ def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
                 "output_hash": row["output_hash"], "idempotent_replay": True}
     if row["status"] != "leased":
         raise LifecycleError("task_not_leased", f"Task state is {row['status']}")
+    if not isinstance(lease_token, str) or not lease_token:
+        raise LifecycleError("invalid_lease", "Lease token is required", 403)
     if row["lease_expires"] < timestamp:
         _expire_lease(con, row, timestamp)
         raise LifecycleError("lease_expired", "Lease expired before completion")

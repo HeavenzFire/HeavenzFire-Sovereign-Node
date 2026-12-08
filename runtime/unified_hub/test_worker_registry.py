@@ -1,10 +1,10 @@
-"""Tests for worker registration and deterministic CDEF schedule proposals."""
+"""Tests for heartbeat liveness and deterministic, allowlisted CDEF scheduling."""
 import sqlite3
 import unittest
 
 from worker_registry import (
-    WorkerRegistryError, build_schedule, ensure_worker_tables,
-    heartbeat_worker, list_workers, register_worker, validate_worker,
+    WorkerRegistryError, build_schedule, ensure_worker_tables, find_capable,
+    heartbeat_worker, list_workers, register_worker, sweep_workers, validate_worker,
 )
 
 
@@ -18,62 +18,86 @@ class WorkerRegistryTests(unittest.TestCase):
     def tearDown(self):
         self.con.close()
 
-    def worker(self, worker_id="worker-a", domain="classical", operations=None, capacity=2):
+    def worker(self, worker_id="worker-a", domain="quantum", operations=None, capacity=2):
         return {
             "worker_id": worker_id,
-            "capabilities": [{"domain": domain, "operations": operations or ["analyze", "prepare"]}],
+            "capabilities": [{"domain": domain, "operations": operations or ["bell-ghz", "verify"]}],
             "max_concurrency": capacity,
             "metadata": {"runtime": "test"},
         }
 
-    def test_registration_and_heartbeat_are_persisted(self):
-        register_worker(self.con, self.worker(), 100)
+    def request(self, tasks):
+        return {"run_id": "run-1", "topological_order": [t["task_id"] for t in tasks],
+                "request": {"tasks": tasks}}
+
+    def test_registration_and_heartbeat_persist_online_state(self):
+        registered = register_worker(self.con, self.worker(), 100)
+        self.assertEqual(registered["state"], "ONLINE")
         self.assertTrue(heartbeat_worker(self.con, "worker-a", 120))
-        self.assertEqual(list_workers(self.con, 120)[0]["heartbeat_at"], 120)
+        listed = list_workers(self.con, 120)[0]
+        self.assertEqual(listed["heartbeat_at"], 120)
+        self.assertEqual(listed["missed_heartbeats"], 0)
+        self.assertEqual(listed["state"], "ONLINE")
 
-    def test_stale_worker_is_not_active(self):
+    def test_sweep_marks_suspect_after_90_seconds(self):
         register_worker(self.con, self.worker(), 100)
-        self.assertEqual(list_workers(self.con, 191)[0]["state"], "stale")
+        self.assertEqual(list_workers(self.con, 191)[0]["state"], "SUSPECT")
 
-    def test_rejects_invalid_capacity(self):
-        payload = self.worker(capacity=0)
+    def test_sweep_marks_offline_after_180_seconds(self):
+        register_worker(self.con, self.worker(), 100)
+        self.assertEqual(list_workers(self.con, 281)[0]["state"], "OFFLINE")
+
+    def test_heartbeat_recovers_offline_worker(self):
+        register_worker(self.con, self.worker(), 100)
+        sweep_workers(self.con, 281)
+        self.assertTrue(heartbeat_worker(self.con, "worker-a", 282))
+        self.assertEqual(list_workers(self.con, 282)[0]["state"], "ONLINE")
+
+    def test_rejects_invalid_capacity_and_empty_capabilities(self):
         with self.assertRaises(WorkerRegistryError):
-            validate_worker(payload)
-
-    def test_rejects_empty_capabilities(self):
-        payload = self.worker()
-        payload["capabilities"] = []
+            validate_worker(self.worker(capacity=0))
+        invalid = self.worker()
+        invalid["capabilities"] = []
         with self.assertRaises(WorkerRegistryError):
-            validate_worker(payload)
+            validate_worker(invalid)
 
-    def test_scheduler_assigns_ready_and_dependency_blocked_tasks_without_dispatch(self):
+    def test_find_capable_returns_only_online_matching_workers(self):
+        register_worker(self.con, self.worker(), 100)
+        register_worker(self.con, self.worker("worker-b", operations=["verify"]), 100)
+        workers = list_workers(self.con, 100)
+        self.assertEqual([w["worker_id"] for w in find_capable(workers, "quantum", "bell-ghz")],
+                         ["worker-a"])
+
+    def test_scheduler_only_assigns_allowlisted_operations_and_never_dispatches(self):
         worker = register_worker(self.con, self.worker(), 100)
-        request = {
-            "run_id": "run-1",
-            "topological_order": ["prepare", "analyze"],
-            "request": {"tasks": [
-                {"task_id": "prepare", "domain": "classical", "operation": "prepare", "dependencies": []},
-                {"task_id": "analyze", "domain": "classical", "operation": "analyze", "dependencies": ["prepare"]},
-            ]},
-        }
-        result = build_schedule(request, [worker], 100)
-        self.assertEqual([a["state"] for a in result["assignments"]],
-                         ["ready", "blocked_on_dependencies"])
+        tasks = [
+            {"task_id": "a", "domain": "quantum", "operation": "bell-ghz", "dependencies": []},
+            {"task_id": "b", "domain": "quantum", "operation": "shell.exec", "dependencies": ["a"]},
+        ]
+        result = build_schedule(self.request(tasks), [worker], 100)
+        self.assertEqual([a["state"] for a in result["assignments"]], ["PENDING_GUARDIAN", "BLOCKED"])
+        self.assertEqual(result["assignments"][1]["reason"], "OPERATION_NOT_ALLOWLISTED")
         self.assertFalse(result["dispatch_enabled"])
         self.assertFalse(result["worker_contacted"])
 
-    def test_scheduler_marks_missing_capability_unschedulable(self):
-        worker = register_worker(self.con, self.worker(operations=["prepare"]), 100)
-        request = {
-            "run_id": "run-2",
-            "topological_order": ["analyze"],
-            "request": {"tasks": [
-                {"task_id": "analyze", "domain": "quantum", "operation": "simulate", "dependencies": []},
-            ]},
-        }
-        result = build_schedule(request, [worker], 100)
-        self.assertEqual(result["status"], "partially_schedulable")
-        self.assertEqual(result["assignments"][0]["state"], "unschedulable")
+    def test_blocked_dependency_cascades_downstream(self):
+        worker = register_worker(self.con, self.worker(), 100)
+        tasks = [
+            {"task_id": "a", "domain": "quantum", "operation": "unknown", "dependencies": []},
+            {"task_id": "b", "domain": "quantum", "operation": "verify", "dependencies": ["a"]},
+        ]
+        result = build_schedule(self.request(tasks), [worker], 100)
+        self.assertEqual(result["assignments"][1]["state"], "BLOCKED")
+        self.assertEqual(result["assignments"][1]["reason"], "UPSTREAM_BLOCKED")
+
+    def test_scheduler_is_deterministic_for_same_plan_and_registry(self):
+        worker_b = register_worker(self.con, self.worker("worker-b"), 100)
+        worker_a = register_worker(self.con, self.worker("worker-a"), 100)
+        tasks = [{"task_id": "a", "domain": "quantum", "operation": "bell-ghz", "dependencies": []}]
+        one = build_schedule(self.request(tasks), [worker_b, worker_a], 100)
+        two = build_schedule(self.request(tasks), [worker_a, worker_b], 100)
+        self.assertEqual(one, two)
+        self.assertEqual(one["assignments"][0]["worker_id"], "worker-a")
 
 
 if __name__ == "__main__":

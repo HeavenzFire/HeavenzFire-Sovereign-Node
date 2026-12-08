@@ -28,9 +28,9 @@ class LifecycleTests(unittest.TestCase):
             worker_id TEXT PRIMARY KEY, state TEXT NOT NULL, heartbeat_at INTEGER NOT NULL,
             capabilities_json TEXT NOT NULL, max_concurrency INTEGER NOT NULL)""")
         self.con.executemany("INSERT INTO cdef_workers VALUES(?,?,?,?,?)", [
-            ("worker-a", "ONLINE", 100, json.dumps([{"domain": "quantum", "operations": ["bell-ghz"]}])),
-            ("worker-b", "ONLINE", 100, json.dumps([{"domain": "verification", "operations": ["verify"]}])),
-            ("worker-c", "ONLINE", 100, json.dumps([{"domain": "classical", "operations": ["analyze"]}])),
+            ("worker-a", "ONLINE", 100, json.dumps([{"domain": "quantum", "operations": ["bell-ghz"]}]), 2),
+            ("worker-b", "ONLINE", 100, json.dumps([{"domain": "verification", "operations": ["verify"]}]), 2),
+            ("worker-c", "ONLINE", 100, json.dumps([{"domain": "classical", "operations": ["analyze"]}]), 2),
         ])
         ensure_guardian_tables(self.con)
         ensure_lifecycle_tables(self.con)

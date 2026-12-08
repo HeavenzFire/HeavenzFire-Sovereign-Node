@@ -165,7 +165,7 @@ def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
     registered = con.execute(
         "SELECT state,heartbeat_at FROM cdef_workers WHERE worker_id=?", (worker_id,)
     ).fetchone()
-    if not registered or registered["state"] != "active" or timestamp - registered["heartbeat_at"] > 90:
+    if not registered or registered["state"] != "ONLINE" or timestamp - registered["heartbeat_at"] > 90:
         raise LifecycleError("worker_not_live", "Worker is not registered with a fresh heartbeat", 403)
     run = con.execute("SELECT request_json FROM cdef_runs WHERE run_id=?", (run_id,)).fetchone()
     request = json.loads(run["request_json"])

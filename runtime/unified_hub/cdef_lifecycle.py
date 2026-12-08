@@ -11,6 +11,8 @@ import secrets
 import sqlite3
 from typing import Any
 
+from guardian import latest_decision
+
 LEASE_SECONDS = 60
 MAX_ATTEMPTS = 3
 MAX_OUTPUT_BYTES = 65536
@@ -39,7 +41,7 @@ def ensure_lifecycle_tables(con: sqlite3.Connection) -> None:
       max_attempts INTEGER NOT NULL DEFAULT 3,
       approval_actor TEXT, approval_reason TEXT,
       lease_hash TEXT, lease_expires INTEGER,
-      idempotency_key TEXT, output_json TEXT, output_hash TEXT,
+      idempotency_key TEXT, output_json TEXT, output_hash TEXT, provenance TEXT,
       worker_id TEXT, verified_by TEXT, verification_json TEXT,
       updated_at INTEGER NOT NULL,
       PRIMARY KEY(run_id, task_id),
@@ -54,6 +56,9 @@ def ensure_lifecycle_tables(con: sqlite3.Connection) -> None:
     CREATE INDEX IF NOT EXISTS idx_cdef_runtime_run_status
       ON cdef_task_runtime(run_id, status);
     """)
+    columns = {row["name"] for row in con.execute("PRAGMA table_info(cdef_task_runtime)").fetchall()}
+    if "provenance" not in columns:
+        con.execute("ALTER TABLE cdef_task_runtime ADD COLUMN provenance TEXT")
     con.commit()
 
 
@@ -86,8 +91,10 @@ def initialize_run(con: sqlite3.Connection, run_id: str, schedule: dict[str, Any
                (run_id,task_id,status,assigned_worker,updated_at)
                VALUES(?,?,?,?,?)""",
             (run_id, item["task_id"],
-             "unschedulable" if item["state"] == "unschedulable" else "awaiting_guardian",
-             item["worker_id"], timestamp),
+             "blocked" if item["state"] == "BLOCKED" else (
+                 "pending" if item["state"] == "PENDING" else "awaiting_guardian"
+             ),
+             item.get("worker_id"), timestamp),
         )
     con.commit()
 
@@ -109,6 +116,10 @@ def authorize_task(con: sqlite3.Connection, run_id: str, task_id: str,
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
         raise LifecycleError("invalid_guardian_reason", "reason is required (max 1000 chars)", 400)
     row = _runtime(con, run_id, task_id)
+    decision = latest_decision(con, run_id, task_id)
+    if not decision or not decision["allowed"]:
+        reason_code = decision["reason"] if decision else "GUARDIAN_DECISION_MISSING"
+        raise LifecycleError("guardian_denied", reason_code, 403)
     if row["status"] not in ("awaiting_guardian", "approved"):
         raise LifecycleError("task_not_approvable", f"Task state is {row['status']}")
     con.execute(
@@ -188,7 +199,12 @@ def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
 
 def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
                   worker_id: str, lease_token: str, idempotency_key: str,
-                  output: Any, timestamp: int) -> dict[str, Any]:
+                  output: Any, output_hash: str, provenance: str,
+                  timestamp: int) -> dict[str, Any]:
+    if provenance not in ("emulated", "simulated", "analytical", "measured"):
+        raise LifecycleError("invalid_provenance", "provenance must be emulated, simulated, analytical, or measured", 400)
+    if not isinstance(output_hash, str) or len(output_hash) != 64:
+        raise LifecycleError("output_hash_required", "outputHash must be a 64-character SHA-256 digest", 400)
     if not isinstance(output, dict):
         raise LifecycleError("invalid_output", "output must be a JSON object", 400)
     encoded = _canonical(output)
@@ -211,11 +227,13 @@ def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
     if row["worker_id"] != worker_id or not secrets.compare_digest(row["lease_hash"] or "", token_hash):
         raise LifecycleError("invalid_lease", "Worker or lease token does not match", 403)
     digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    if not secrets.compare_digest(output_hash.lower(), digest):
+        raise LifecycleError("output_hash_mismatch", "outputHash does not match canonical output", 400)
     con.execute(
         """UPDATE cdef_task_runtime SET status='awaiting_verification',
-           idempotency_key=?,output_json=?,output_hash=?,lease_hash=NULL,
+           idempotency_key=?,output_json=?,output_hash=?,provenance=?,lease_hash=NULL,
            lease_expires=NULL,updated_at=? WHERE run_id=? AND task_id=?""",
-        (idempotency_key, encoded, digest, timestamp, run_id, task_id),
+        (idempotency_key, encoded, digest, provenance, timestamp, run_id, task_id),
     )
     audit(con, run_id, task_id, timestamp, worker_id, "output_submitted",
           {"idempotency_key": idempotency_key, "output_hash": digest})
@@ -298,7 +316,7 @@ def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
             "assigned_worker": r["assigned_worker"], "attempts": r["attempts"],
             "max_attempts": r["max_attempts"], "approval_actor": r["approval_actor"],
             "lease_expires": r["lease_expires"], "output_hash": r["output_hash"],
-            "verified_by": r["verified_by"],
+            "provenance": r["provenance"], "verified_by": r["verified_by"],
         } for r in rows],
         "audit_events": [{
             "id": e["id"], "task_id": e["task_id"], "at": e["at"],

@@ -1,7 +1,10 @@
 """Lifecycle state-machine tests; no worker process is launched."""
+import hashlib
 import json
 import sqlite3
 import unittest
+
+from guardian import ensure_guardian_tables, record_decision
 
 from cdef_lifecycle import (
     LifecycleError, authorize_task, claim_task, complete_task, cancel_task,
@@ -16,8 +19,8 @@ class LifecycleTests(unittest.TestCase):
         self.con.execute("CREATE TABLE cdef_runs(run_id TEXT PRIMARY KEY, request_json TEXT NOT NULL)")
         self.request = {
             "tasks": [
-                {"task_id": "prepare", "dependencies": []},
-                {"task_id": "verify", "dependencies": ["prepare"]},
+                {"task_id": "prepare", "domain": "quantum", "operation": "bell-ghz", "inputs": {}, "dependencies": []},
+                {"task_id": "verify", "domain": "verification", "operation": "verify", "inputs": {}, "dependencies": ["prepare"]},
             ]
         }
         self.con.execute("INSERT INTO cdef_runs VALUES(?,?)",
@@ -26,19 +29,26 @@ class LifecycleTests(unittest.TestCase):
             worker_id TEXT PRIMARY KEY, state TEXT NOT NULL, heartbeat_at INTEGER NOT NULL,
             capabilities_json TEXT NOT NULL)""")
         self.con.executemany("INSERT INTO cdef_workers VALUES(?,?,?,?)", [
-            ("worker-a", "active", 100, json.dumps([{"domain": "classical", "operations": ["prepare"]}])),
-            ("worker-b", "active", 100, json.dumps([{"domain": "verification", "operations": ["verify"]}])),
+            ("worker-a", "ONLINE", 100, json.dumps([{"domain": "quantum", "operations": ["bell-ghz"]}])),
+            ("worker-b", "ONLINE", 100, json.dumps([{"domain": "verification", "operations": ["verify"]}])),
             ("worker-c", "active", 100, json.dumps([{"domain": "classical", "operations": ["analyze"]}])),
         ])
+        ensure_guardian_tables(self.con)
         ensure_lifecycle_tables(self.con)
+        record_decision(self.con, "run-1", self.request["tasks"][0], {"worker_id": "worker-a"}, 100)
+        record_decision(self.con, "run-1", self.request["tasks"][1], {"worker_id": "worker-b"}, 100)
         schedule = {"assignments": [
-            {"task_id": "prepare", "worker_id": "worker-a", "state": "ready"},
-            {"task_id": "verify", "worker_id": "worker-b", "state": "blocked_on_dependencies"},
+            {"task_id": "prepare", "worker_id": "worker-a", "state": "READY"},
+            {"task_id": "verify", "worker_id": "worker-b", "state": "PENDING"},
         ]}
         initialize_run(self.con, "run-1", schedule, 100)
 
     def tearDown(self):
         self.con.close()
+
+    def output_hash(self, value):
+        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def approve(self, task="prepare"):
         return authorize_task(self.con, "run-1", task, "guardian-1",
@@ -78,10 +88,12 @@ class LifecycleTests(unittest.TestCase):
         self.approve()
         lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
         result = complete_task(self.con, "run-1", "prepare", "worker-a",
-                               lease["lease_token"], "attempt-1", {"answer": 42}, 103)
+                               lease["lease_token"], "attempt-1", {"answer": 42},
+                               self.output_hash({"answer": 42}), "analytical", 103)
         self.assertEqual(result["status"], "awaiting_verification")
         replay = complete_task(self.con, "run-1", "prepare", "worker-a",
-                               lease["lease_token"], "attempt-1", {"answer": 42}, 104)
+                               lease["lease_token"], "attempt-1", {"answer": 42},
+                               self.output_hash({"answer": 42}), "analytical", 104)
         self.assertTrue(replay["idempotent_replay"])
         with self.assertRaisesRegex(LifecycleError, "differ from executing worker"):
             verify_task(self.con, "run-1", "prepare", "worker-a", "pass", {"check": "self"}, 105)
@@ -115,7 +127,8 @@ class LifecycleTests(unittest.TestCase):
         self.approve()
         lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
         complete_task(self.con, "run-1", "prepare", "worker-a",
-                      lease["lease_token"], "attempt-1", {"answer": 1}, 103)
+                      lease["lease_token"], "attempt-1", {"answer": 1},
+                      self.output_hash({"answer": 1}), "simulated", 103)
         events = runtime_snapshot(self.con, "run-1")["audit_events"]
         self.assertGreaterEqual(len(events), 3)
         for previous, current in zip(events, events[1:]):

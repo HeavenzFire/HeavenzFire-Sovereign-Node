@@ -132,7 +132,7 @@ and enforce max_concurrency across all runs. Identical result retries are idempo
 reusing a key with different output or provenance is rejected.
 
 The audit log is hash-chained per run and runtime snapshots include `audit_chain_valid`, which recomputes the chain and detects edits, internal deletion, and reordering. Tail truncation cannot be proven without an external anchor, so this is tamper-evident rather than immutable storage.
-Guardian decisions are persisted against the exact worker ID and rechecked at claim time; a changed worker assignment invalidates prior approval. Guardian also applies a fail-closed operation allowlist, rejects model-output-to-command promotion, and requires measured evidence for energy claims. The human approval actor remains a caller-supplied API label, not yet a cryptographically authenticated identity or multi-party policy engine.
+Guardian decisions are persisted against the exact worker ID and rechecked at claim time; a changed worker assignment invalidates prior approval. Guardian also applies a fail-closed operation allowlist, rejects model-output-to-command promotion, and requires measured evidence for energy claims. Worker IDs are registry identifiers, not cryptographically authenticated device identities. The human approval actor remains a caller-supplied API label, not yet a cryptographically authenticated identity or multi-party policy engine.
 
 **Execution boundary:** the lease authorizes structured result submission only.
 This milestone does not start worker processes, invoke PowerShell/shell, run browser

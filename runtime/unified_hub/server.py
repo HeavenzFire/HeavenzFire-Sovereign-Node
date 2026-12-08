@@ -24,6 +24,7 @@ if str(UIM_ROOT) not in __import__("sys").path:
     __import__("sys").path.insert(0, str(UIM_ROOT))
 from ollama_adapter import OllamaAdapter, OllamaError
 from openai_adapter import OpenAIAdapter, OpenAIAdapterError
+from inference_router import chat_contract, verify_contract, InferenceError, InferenceProviderError
 from contracts import ContractError, validate_execution_request
 from worker_registry import (WorkerRegistryError, ensure_worker_tables,
     register_worker, heartbeat_worker, list_workers, build_schedule, sweep_workers)
@@ -580,6 +581,40 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(201, {
                 **validated, "status": "validated",
                 "message": "Plan persisted; no worker was dispatched.",
+            })
+        if path == "/v1/uim/inference/chat":
+            try:
+                result = chat_contract(body)
+            except InferenceError as exc:
+                return self.send_json(400, {
+                    "capability": "inference.chat", "status": "invalid_contract",
+                    "error": str(exc), "execution_enabled": False,
+                })
+            except InferenceProviderError as exc:
+                return self.send_json(502, {
+                    "capability": "inference.chat", "status": "provider_unavailable",
+                    "error": str(exc), "execution_enabled": False,
+                })
+            return self.send_json(200, {
+                "capability": "inference.chat", "status": "response_received",
+                **result,
+            })
+        if path == "/v1/uim/inference/results/verify":
+            try:
+                result = verify_contract(body)
+            except InferenceError as exc:
+                return self.send_json(400, {
+                    "capability": "inference.verify", "status": "invalid_contract",
+                    "error": str(exc), "execution_enabled": False,
+                })
+            except InferenceProviderError as exc:
+                return self.send_json(502, {
+                    "capability": "inference.verify", "status": "provider_unavailable",
+                    "error": str(exc), "execution_enabled": False,
+                })
+            return self.send_json(200, {
+                "capability": "inference.verify", "status": "verified" if result["match"] else "mismatch",
+                **result,
             })
         if path == "/v1/uim/openai/chat":
             messages = body.get("messages")

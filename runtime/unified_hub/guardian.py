@@ -51,7 +51,8 @@ def evaluate_task(task: Any, worker: dict[str, Any] | None) -> tuple[bool, str]:
             return False, "INVALID_ENERGY_MEASUREMENT"
     if task.get("exec_as_command") is True or inputs.get("exec_as_command") is True:
         return False, "MODEL_OUTPUT_CANNOT_BE_COMMAND"
-    if not isinstance(worker, dict) or not isinstance(worker.get("worker_id"), str):
+    if (not isinstance(worker, dict) or not isinstance(worker.get("worker_id"), str)
+            or worker.get("state") != "ONLINE"):
         return False, "UNKNOWN_WORKER"
     if operation == "inference.chat":
         model = task.get("model") or inputs.get("model")

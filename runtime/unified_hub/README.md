@@ -101,6 +101,7 @@ foreach ($worker in $workers) {
 }
 Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8765/v1/cdef/workers' -Headers $headers
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/cdef/workers/heartbeat' -Headers $headers -ContentType 'application/json' -Body '{"worker_id":"local-quantum-1"}'
+```
 
 After registering workers and persisting a CDEF plan, request a schedule proposal:
 

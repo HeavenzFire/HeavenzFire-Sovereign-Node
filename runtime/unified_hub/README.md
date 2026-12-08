@@ -88,7 +88,7 @@ The shared fixture `cdef-conformance-v1.json` is the common input contract for t
 
 Run both sides from the repository root:
 
-    python -m unittest runtime.unified_hub.test_cdef_conformance -v
+    python -m unittest discover -s runtime/unified_hub -p 'test_cdef_conformance.py' -v
     node runtime/unified_hub/cdef-conformance.test.cjs
 
 These tests establish parity only for the behaviors represented by the shared fixture. They do not establish full runtime equivalence: Python uses SQLite-backed persistence and Guardian lifecycle transitions, while the CommonJS modules remain an in-memory/JSONL reference runtime. Lease, retry, completion, verification, persistence recovery, concurrency, and HTTP behavior still require additional shared vectors before claiming full conformance. No execution or worker dispatch is enabled by this test suite.

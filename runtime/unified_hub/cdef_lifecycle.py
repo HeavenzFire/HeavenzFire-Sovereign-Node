@@ -446,8 +446,18 @@ def cancel_task(con: sqlite3.Connection, run_id: str, task_id: str,
         raise
 
 
-def verify_audit_chain(con: sqlite3.Connection, run_id: str) -> bool:
-    """Recompute the chain; tail truncation needs an external trusted anchor."""
+def audit_head(con: sqlite3.Connection, run_id: str) -> str:
+    """Return the current chain head for storage in an independent trusted system."""
+    row = con.execute(
+        "SELECT event_hash FROM cdef_audit_events WHERE run_id=? ORDER BY id DESC LIMIT 1",
+        (run_id,),
+    ).fetchone()
+    return row["event_hash"] if row else "0" * 64
+
+
+def verify_audit_chain(con: sqlite3.Connection, run_id: str,
+                       expected_head: str | None = None) -> bool:
+    """Verify links and, when supplied, compare with an externally stored chain head."""
     rows = con.execute(
         "SELECT * FROM cdef_audit_events WHERE run_id=? ORDER BY id", (run_id,)
     ).fetchall()
@@ -471,6 +481,11 @@ def verify_audit_chain(con: sqlite3.Connection, run_id: str) -> bool:
         if not secrets.compare_digest(digest, row["event_hash"]):
             return False
         previous_hash = row["event_hash"]
+    if expected_head is not None:
+        if (not isinstance(expected_head, str)
+                or len(expected_head) != 64
+                or not secrets.compare_digest(previous_hash, expected_head)):
+            return False
     return True
 
 

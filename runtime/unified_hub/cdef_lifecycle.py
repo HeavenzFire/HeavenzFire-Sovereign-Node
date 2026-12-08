@@ -154,19 +154,33 @@ def authorize_task(con: sqlite3.Connection, run_id: str, task_id: str,
 
 def _expire_lease(con: sqlite3.Connection, row: sqlite3.Row,
                   timestamp: int) -> sqlite3.Row:
-    if row["status"] != "leased" or not row["lease_expires"] or row["lease_expires"] > timestamp:
-        return row
-    attempts = row["attempts"]
-    next_state = "failed" if attempts >= row["max_attempts"] else "approved"
-    con.execute(
-        """UPDATE cdef_task_runtime SET status=?,lease_hash=NULL,lease_expires=NULL,
-           updated_at=? WHERE run_id=? AND task_id=?""",
-        (next_state, timestamp, row["run_id"], row["task_id"]),
-    )
-    audit(con, row["run_id"], row["task_id"], timestamp, "system",
-          "lease_expired", {"attempts": attempts, "next_state": next_state})
-    con.commit()
-    return _runtime(con, row["run_id"], row["task_id"])
+    """Expire only the exact lease generation observed under the SQLite write lock."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        current = _runtime(con, row["run_id"], row["task_id"])
+        if (current["status"] != "leased" or not current["lease_expires"]
+                or current["lease_expires"] > timestamp):
+            con.commit()
+            return current
+        attempts = current["attempts"]
+        next_state = "failed" if attempts >= current["max_attempts"] else "approved"
+        changed = con.execute(
+            """UPDATE cdef_task_runtime SET status=?,lease_hash=NULL,lease_expires=NULL,
+               updated_at=? WHERE run_id=? AND task_id=? AND status='leased'
+               AND lease_expires=? AND attempts=? AND lease_hash=?""",
+            (next_state, timestamp, current["run_id"], current["task_id"],
+             current["lease_expires"], attempts, current["lease_hash"]),
+        )
+        if changed.rowcount == 1:
+            audit(con, current["run_id"], current["task_id"], timestamp, "system",
+                  "lease_expired", {"attempts": attempts, "next_state": next_state})
+            if next_state == "failed":
+                cascade_terminal_dependencies(con, current["run_id"], timestamp)
+        con.commit()
+        return _runtime(con, current["run_id"], current["task_id"])
+    except Exception:
+        con.rollback()
+        raise
 
 
 def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
@@ -300,16 +314,33 @@ def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
         if row["status"] != "leased":
             raise LifecycleError("task_not_leased", f"Task state is {row['status']}")
         if not row["lease_expires"] or row["lease_expires"] <= timestamp:
-            _expire_lease(con, row, timestamp)
-            raise LifecycleError("lease_expired", "Lease expired before completion")
+            attempts = row["attempts"]
+            next_state = "failed" if attempts >= row["max_attempts"] else "approved"
+            expired = con.execute(
+                """UPDATE cdef_task_runtime SET status=?,lease_hash=NULL,lease_expires=NULL,
+                   updated_at=? WHERE run_id=? AND task_id=? AND status='leased'
+                   AND lease_expires=? AND attempts=? AND lease_hash=? AND worker_id=?""",
+                (next_state, timestamp, run_id, task_id, row["lease_expires"],
+                 attempts, row["lease_hash"], worker_id),
+            )
+            if expired.rowcount == 1:
+                audit(con, run_id, task_id, timestamp, "system", "lease_expired",
+                      {"attempts": attempts, "next_state": next_state})
+                if next_state == "failed":
+                    cascade_terminal_dependencies(con, run_id, timestamp)
+                con.commit()
+                raise LifecycleError("lease_expired", "Lease expired before completion")
+            raise LifecycleError("completion_race", "Lease state changed before expiry could be committed")
         token_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
         if row["worker_id"] != worker_id or not secrets.compare_digest(row["lease_hash"] or "", token_hash):
             raise LifecycleError("invalid_lease", "Worker or lease token does not match", 403)
         changed = con.execute(
             """UPDATE cdef_task_runtime SET status='awaiting_verification',
                idempotency_key=?,output_json=?,output_hash=?,provenance=?,lease_hash=NULL,
-               lease_expires=NULL,updated_at=? WHERE run_id=? AND task_id=? AND status='leased'""",
-            (idempotency_key, encoded, digest, provenance, timestamp, run_id, task_id),
+               lease_expires=NULL,updated_at=? WHERE run_id=? AND task_id=? AND status='leased'
+               AND worker_id=? AND lease_hash=? AND lease_expires>?""",
+            (idempotency_key, encoded, digest, provenance, timestamp, run_id, task_id,
+             worker_id, token_hash, timestamp),
         )
         if changed.rowcount != 1:
             raise LifecycleError("completion_race", "Task state changed before result submission")
@@ -331,7 +362,7 @@ def cascade_terminal_dependencies(con: sqlite3.Connection, run_id: str,
     if not run:
         return 0
     tasks = json.loads(run["request_json"]).get("tasks", [])
-    terminal = {"failed", "cancelled", "blocked", "unschedulable"}
+    terminal = {"failed", "cancelled", "blocked", "upstream_blocked", "unschedulable"}
     eligible = {"awaiting_guardian", "pending", "approved", "unschedulable"}
     changed = 0
     for _ in range(len(tasks)):
@@ -353,7 +384,7 @@ def cascade_terminal_dependencies(con: sqlite3.Connection, run_id: str,
             if not blocked_by:
                 continue
             con.execute(
-                """UPDATE cdef_task_runtime SET status='blocked',assigned_worker=NULL,
+                """UPDATE cdef_task_runtime SET status='upstream_blocked',assigned_worker=NULL,
                    worker_id=NULL,lease_hash=NULL,lease_expires=NULL,
                    approval_actor=NULL,approval_reason=NULL,approval_worker=NULL,updated_at=?
                    WHERE run_id=? AND task_id=?""",
@@ -425,7 +456,7 @@ def cancel_task(con: sqlite3.Connection, run_id: str, task_id: str,
     con.execute("BEGIN IMMEDIATE")
     try:
         row = _runtime(con, run_id, task_id)
-        if row["status"] in ("completed", "failed", "cancelled", "blocked", "unschedulable"):
+        if row["status"] in ("completed", "failed", "cancelled", "blocked", "upstream_blocked", "unschedulable"):
             raise LifecycleError("task_terminal", f"Task state is {row['status']}")
         changed = con.execute(
             """UPDATE cdef_task_runtime SET status='cancelled',lease_hash=NULL,

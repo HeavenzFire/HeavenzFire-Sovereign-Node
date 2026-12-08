@@ -302,5 +302,23 @@
       "expected_valid": false,
       "error": "INVALID_WORKER"
     }
+  ],
+  "capacity_scheduling_cases": [
+    {
+      "name": "worker_capacity_is_not_exceeded",
+      "worker": {
+        "worker_id": "capacity-scheduler",
+        "domain": "quantum",
+        "operation": "bell-ghz",
+        "max_concurrency": 2
+      },
+      "tasks": [
+        "capacity-task-a",
+        "capacity-task-b",
+        "capacity-task-c"
+      ],
+      "expected_assigned_count": 2,
+      "expected_unassigned_count": 1
+    }
   ]
 }

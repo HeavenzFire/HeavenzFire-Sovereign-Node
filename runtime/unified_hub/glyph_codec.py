@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 FORMAT = "HF-CDEF-GLYPH/1"
+MAX_RECORD_BYTES = 160_000
 NIBBLES = tuple("𓀀𓀁𓀂𓀃𓀄𓀅𓀆𓀇𓀈𓀉𓀊𓀋𓀌𓀍𓀎𓀏")
 NIBBLE_TO_VALUE = {glyph: index for index, glyph in enumerate(NIBBLES)}
 STATE_GLYPHS = {
@@ -49,10 +50,10 @@ def encode_json(original_json: str, state: str = "unknown", event: str = "unknow
     if not isinstance(original_json, str):
         raise GlyphCodecError("original_json must be a string")
     raw = original_json.encode("utf-8")
-    if len(raw) > 1_048_576:
-        raise GlyphCodecError("record exceeds 1048576 UTF-8 bytes")
+    if len(raw) > MAX_RECORD_BYTES:
+        raise GlyphCodecError(f"record exceeds {MAX_RECORD_BYTES} UTF-8 bytes")
     try:
-        parsed = json.loads(original_json)
+        parsed = json.loads(original_json, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
     except (ValueError, json.JSONDecodeError) as exc:
         raise GlyphCodecError("original_json must contain valid JSON") from exc
     if not isinstance(parsed, (dict, list)):
@@ -73,8 +74,8 @@ def decode_glyphs(glyph_record: str) -> dict[str, Any]:
     if state_glyph not in STATE_GLYPHS.values() or event_glyph not in EVENT_GLYPHS.values():
         raise GlyphCodecError("unknown state or event glyph")
     raw = _bytes_from_glyphs(payload)
-    if len(raw) > 1_048_576:
-        raise GlyphCodecError("restored record exceeds 1048576 UTF-8 bytes")
+    if len(raw) > MAX_RECORD_BYTES:
+        raise GlyphCodecError(f"restored record exceeds {MAX_RECORD_BYTES} UTF-8 bytes")
     actual_digest = hashlib.sha256(raw).hexdigest()
     if actual_digest != expected_digest:
         raise GlyphCodecError("glyph payload checksum mismatch")

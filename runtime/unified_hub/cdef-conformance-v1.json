@@ -248,5 +248,59 @@
       ],
       "expected_error": "DAG_CYCLE"
     }
+  ],
+  "worker_capacity_cases": [
+    {
+      "name": "default_capacity",
+      "worker_id": "capacity-default",
+      "input": {},
+      "expected_valid": true,
+      "expected": 1
+    },
+    {
+      "name": "minimum_capacity",
+      "worker_id": "capacity-min",
+      "input": {
+        "max_concurrency": 1
+      },
+      "expected_valid": true,
+      "expected": 1
+    },
+    {
+      "name": "maximum_capacity",
+      "worker_id": "capacity-max",
+      "input": {
+        "max_concurrency": 64
+      },
+      "expected_valid": true,
+      "expected": 64
+    },
+    {
+      "name": "reject_zero_capacity",
+      "worker_id": "capacity-zero",
+      "input": {
+        "max_concurrency": 0
+      },
+      "expected_valid": false,
+      "error": "INVALID_WORKER"
+    },
+    {
+      "name": "reject_capacity_over_limit",
+      "worker_id": "capacity-over",
+      "input": {
+        "max_concurrency": 65
+      },
+      "expected_valid": false,
+      "error": "INVALID_WORKER"
+    },
+    {
+      "name": "reject_boolean_capacity",
+      "worker_id": "capacity-bool",
+      "input": {
+        "max_concurrency": true
+      },
+      "expected_valid": false,
+      "error": "INVALID_WORKER"
+    }
   ]
 }

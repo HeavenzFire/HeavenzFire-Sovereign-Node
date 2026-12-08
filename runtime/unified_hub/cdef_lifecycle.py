@@ -149,7 +149,7 @@ def authorize_task(con: sqlite3.Connection, run_id: str, task_id: str,
 
 def _expire_lease(con: sqlite3.Connection, row: sqlite3.Row,
                   timestamp: int) -> sqlite3.Row:
-    if row["status"] != "leased" or not row["lease_expires"] or row["lease_expires"] >= timestamp:
+    if row["status"] != "leased" or not row["lease_expires"] or row["lease_expires"] > timestamp:
         return row
     attempts = row["attempts"]
     next_state = "failed" if attempts >= row["max_attempts"] else "approved"
@@ -216,7 +216,7 @@ def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
             raise LifecycleError("attempt_limit_reached", "Task exhausted its retry budget")
         active_leases = con.execute(
             """SELECT COUNT(*) AS active FROM cdef_task_runtime
-               WHERE assigned_worker=? AND status='leased' AND lease_expires>=?""",
+               WHERE assigned_worker=? AND status='leased' AND lease_expires>?""",
             (worker_id, timestamp),
         ).fetchone()["active"]
         if active_leases >= registered["max_concurrency"]:
@@ -272,39 +272,48 @@ def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
         raise LifecycleError("output_too_large", f"output exceeds {MAX_OUTPUT_BYTES} bytes", 413)
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
         raise LifecycleError("invalid_idempotency_key", "idempotency_key is required (max 128 chars)", 400)
-    row = _runtime(con, run_id, task_id)
-    if row["status"] == "awaiting_verification" and row["idempotency_key"] == idempotency_key:
-        replay_digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-        if (not secrets.compare_digest(row["output_hash"] or "", replay_digest)
-                or row["provenance"] != provenance):
-            raise LifecycleError("idempotency_conflict", "Idempotency key was already used with different output or provenance", 409)
-        return {"run_id": run_id, "task_id": task_id, "status": row["status"],
-                "output_hash": row["output_hash"], "idempotent_replay": True}
-    if row["status"] != "leased":
-        raise LifecycleError("task_not_leased", f"Task state is {row['status']}")
-    if not isinstance(lease_token, str) or not lease_token:
-        raise LifecycleError("invalid_lease", "Lease token is required", 403)
-    if row["lease_expires"] < timestamp:
-        _expire_lease(con, row, timestamp)
-        raise LifecycleError("lease_expired", "Lease expired before completion")
-    token_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
-    if row["worker_id"] != worker_id or not secrets.compare_digest(row["lease_hash"] or "", token_hash):
-        raise LifecycleError("invalid_lease", "Worker or lease token does not match", 403)
     digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
     if not secrets.compare_digest(output_hash.lower(), digest):
         raise LifecycleError("output_hash_mismatch", "outputHash does not match canonical output", 400)
-    con.execute(
-        """UPDATE cdef_task_runtime SET status='awaiting_verification',
-           idempotency_key=?,output_json=?,output_hash=?,provenance=?,lease_hash=NULL,
-           lease_expires=NULL,updated_at=? WHERE run_id=? AND task_id=?""",
-        (idempotency_key, encoded, digest, provenance, timestamp, run_id, task_id),
-    )
-    audit(con, run_id, task_id, timestamp, worker_id, "output_submitted",
-          {"idempotency_key": idempotency_key, "output_hash": digest,
-           "provenance": provenance})
-    con.commit()
-    return {"run_id": run_id, "task_id": task_id, "status": "awaiting_verification",
-            "output_hash": digest, "idempotent_replay": False}
+    if not isinstance(lease_token, str) or not lease_token:
+        raise LifecycleError("invalid_lease", "Lease token is required", 403)
+
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        row = _runtime(con, run_id, task_id)
+        if row["status"] == "awaiting_verification" and row["idempotency_key"] == idempotency_key:
+            if (not secrets.compare_digest(row["output_hash"] or "", digest)
+                    or row["provenance"] != provenance):
+                raise LifecycleError("idempotency_conflict",
+                                     "Idempotency key was already used with different output or provenance", 409)
+            con.commit()
+            return {"run_id": run_id, "task_id": task_id, "status": row["status"],
+                    "output_hash": row["output_hash"], "idempotent_replay": True}
+        if row["status"] != "leased":
+            raise LifecycleError("task_not_leased", f"Task state is {row['status']}")
+        if not row["lease_expires"] or row["lease_expires"] <= timestamp:
+            _expire_lease(con, row, timestamp)
+            raise LifecycleError("lease_expired", "Lease expired before completion")
+        token_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
+        if row["worker_id"] != worker_id or not secrets.compare_digest(row["lease_hash"] or "", token_hash):
+            raise LifecycleError("invalid_lease", "Worker or lease token does not match", 403)
+        changed = con.execute(
+            """UPDATE cdef_task_runtime SET status='awaiting_verification',
+               idempotency_key=?,output_json=?,output_hash=?,provenance=?,lease_hash=NULL,
+               lease_expires=NULL,updated_at=? WHERE run_id=? AND task_id=? AND status='leased'""",
+            (idempotency_key, encoded, digest, provenance, timestamp, run_id, task_id),
+        )
+        if changed.rowcount != 1:
+            raise LifecycleError("completion_race", "Task state changed before result submission")
+        audit(con, run_id, task_id, timestamp, worker_id, "output_submitted",
+              {"idempotency_key": idempotency_key, "output_hash": digest,
+               "provenance": provenance})
+        con.commit()
+        return {"run_id": run_id, "task_id": task_id, "status": "awaiting_verification",
+                "output_hash": digest, "idempotent_replay": False}
+    except Exception:
+        con.rollback()
+        raise
 
 
 def cascade_terminal_dependencies(con: sqlite3.Connection, run_id: str,

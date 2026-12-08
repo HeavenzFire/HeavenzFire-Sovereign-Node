@@ -53,6 +53,27 @@ class WorkerRegistryTests(unittest.TestCase):
         self.assertTrue(heartbeat_worker(self.con, "worker-a", 282))
         self.assertEqual(list_workers(self.con, 282)[0]["state"], "ONLINE")
 
+    def test_offline_worker_releases_unstarted_assignments(self):
+        register_worker(self.con, self.worker(), 100)
+        self.con.execute("""CREATE TABLE cdef_task_runtime(
+            run_id TEXT, task_id TEXT, status TEXT, assigned_worker TEXT,
+            worker_id TEXT, lease_hash TEXT, lease_expires INTEGER,
+            approval_actor TEXT, approval_reason TEXT, updated_at INTEGER)""")
+        self.con.executemany("INSERT INTO cdef_task_runtime VALUES(?,?,?,?,?,?,?,?,?,?)", [
+            ("run-1", "leased-task", "leased", "worker-a", "worker-a", "hash", 150, "guardian", "ok", 100),
+            ("run-1", "approved-task", "approved", "worker-a", None, None, None, "guardian", "ok", 100),
+        ])
+        result = sweep_workers(self.con, 281)
+        self.assertEqual(result["leases_released"], 2)
+        rows = self.con.execute("SELECT status,assigned_worker,lease_hash FROM cdef_task_runtime").fetchall()
+        self.assertTrue(all(row["status"] == "awaiting_guardian" for row in rows))
+        self.assertTrue(all(row["assigned_worker"] is None and row["lease_hash"] is None for row in rows))
+
+    def test_rejects_worker_capability_outside_guardian_allowlist(self):
+        invalid = self.worker(operations=["shell.exec"])
+        with self.assertRaisesRegex(WorkerRegistryError, "Guardian-allowlisted"):
+            validate_worker(invalid)
+
     def test_rejects_invalid_capacity_and_empty_capabilities(self):
         with self.assertRaises(WorkerRegistryError):
             validate_worker(self.worker(capacity=0))

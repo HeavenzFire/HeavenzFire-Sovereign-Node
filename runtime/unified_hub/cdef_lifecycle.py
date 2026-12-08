@@ -86,11 +86,7 @@ def audit(con: sqlite3.Connection, run_id: str, task_id: str | None,
 def initialize_run(con: sqlite3.Connection, run_id: str, schedule: dict[str, Any],
                    timestamp: int) -> None:
     for item in schedule["assignments"]:
-        initial_state = "blocked" if item["state"] == "BLOCKED" else (
-            "unschedulable" if item["state"] == "PENDING" and not item.get("worker_id") else (
-                "pending" if item["state"] == "PENDING" else "awaiting_guardian"
-            )
-        )
+        initial_state = "blocked" if item["state"] == "BLOCKED" else "awaiting_guardian"
         con.execute(
             """INSERT INTO cdef_task_runtime
                (run_id,task_id,status,assigned_worker,updated_at)

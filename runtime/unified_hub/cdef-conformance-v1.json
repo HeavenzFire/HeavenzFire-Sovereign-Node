@@ -14,7 +14,8 @@
       "operations": [
         "bell-ghz",
         "verify"
-      ]
+      ],
+      "max_concurrency": 2
     },
     {
       "worker_id": "worker-a",
@@ -23,7 +24,8 @@
       ],
       "operations": [
         "bell-ghz"
-      ]
+      ],
+      "max_concurrency": 2
     },
     {
       "worker_id": "worker-v",
@@ -32,7 +34,8 @@
       ],
       "operations": [
         "verify"
-      ]
+      ],
+      "max_concurrency": 2
     }
   ],
   "capability_queries": [

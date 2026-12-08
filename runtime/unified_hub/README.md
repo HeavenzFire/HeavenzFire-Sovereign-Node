@@ -117,16 +117,14 @@ auditable:
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/cancel (and POST /v1/cdef/tasks/{task_id}/cancel with `run_id` in the body) — cancel a non-terminal task and invalidate any active lease.
 - GET /v1/cdef/runs/{run_id}/runtime — inspect task states and the run's audit chain.
 
-A task is marked `completed` only after independent verification passes. The verifier must be a different registered worker with a fresh heartbeat and an explicit `verification.verify` capability. A dependent task cannot be claimed until every dependency is completed. Expired leases can be
+A task is marked `completed` only after independent verification passes. The verifier must be a different registered ONLINE worker with a fresh heartbeat and an explicit `verification.verify` capability. Result submission must include a canonical-output SHA-256 `outputHash` and a provenance label (`emulated`, `simulated`, `analytical`, or `measured`); mismatched hashes and unknown provenance labels are rejected. A dependent task cannot be claimed until every dependency is completed. Expired leases can be
 reclaimed up to three total attempts; exhaustion marks the task failed. Lease tokens
 are random, returned once, and stored only as SHA-256 hashes. Claim updates use a
 compare-and-swap state transition to prevent two workers from receiving the same
 lease. Output submission is idempotent for a repeated idempotency key.
 
-The audit log is hash-chained per run. This makes edits detectable when the chain is
-verified, but it is not a substitute for externally anchored immutable storage.
-The Guardian actor is an API-level approval identity, not yet a cryptographically
-authenticated human identity or multi-party policy engine.
+The audit log is hash-chained per run and runtime snapshots include `audit_chain_valid`, which recomputes the chain. This detects edits, deletion, and reordering within the stored chain, but it is not a substitute for externally anchored immutable storage.
+Guardian also applies a fail-closed operation allowlist, rejects model-output-to-command promotion, and requires measured evidence for energy claims. The human approval actor remains a caller-supplied API label, not yet a cryptographically authenticated identity or multi-party policy engine.
 
 **Execution boundary:** the lease authorizes structured result submission only.
 This milestone does not start worker processes, invoke PowerShell/shell, run browser

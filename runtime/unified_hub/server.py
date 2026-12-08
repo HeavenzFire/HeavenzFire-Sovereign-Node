@@ -378,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 validated = validate_execution_request(body)
             except ContractError as exc:
-                return self.send_json(400, {"error": "invalid_cdef_request", "detail": str(exc)})
+                return self.send_json(400, {"error": "invalid_cdef_request", "code": exc.code, "detail": str(exc)})
             try:
                 with db() as con:
                     con.execute(

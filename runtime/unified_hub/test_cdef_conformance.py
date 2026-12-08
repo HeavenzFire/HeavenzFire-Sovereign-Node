@@ -7,7 +7,7 @@ from pathlib import Path
 from contracts import ContractError, validate_execution_request
 from guardian import evaluate_task
 from worker_registry import (
-    ensure_worker_tables, find_capable, list_workers, register_worker,
+    ensure_worker_tables, find_capable, list_workers, register_worker, WorkerRegistryError,
 )
 
 FIXTURE = json.loads(Path(__file__).with_name("cdef-conformance-v1.json").read_text(encoding="utf-8"))
@@ -30,6 +30,26 @@ class CDEFConformanceTests(unittest.TestCase):
 
     def tearDown(self):
         self.con.close()
+
+    def test_worker_capacity_validation_matches_shared_vectors(self):
+        for case in FIXTURE["worker_capacity_cases"]:
+            with self.subTest(case=case["name"]):
+                payload = {
+                    "worker_id": case["worker_id"],
+                    "capabilities": [{"domain": "quantum", "operations": ["bell-ghz"]}],
+                    "metadata": {},
+                    **case["input"],
+                }
+                if case["expected_valid"]:
+                    worker = register_worker(self.con, payload, FIXTURE["clock"]["registered_at"])
+                    self.assertEqual(worker["max_concurrency"], case["expected"])
+                    stored = {w["worker_id"]: w for w in list_workers(
+                        self.con, FIXTURE["clock"]["registered_at"]
+                    )}[case["worker_id"]]
+                    self.assertEqual(stored["max_concurrency"], case["expected"])
+                else:
+                    with self.assertRaises(WorkerRegistryError):
+                        register_worker(self.con, payload, FIXTURE["clock"]["registered_at"])
 
     def test_capability_matching_and_ordering(self):
         workers = list_workers(self.con, FIXTURE["clock"]["registered_at"])

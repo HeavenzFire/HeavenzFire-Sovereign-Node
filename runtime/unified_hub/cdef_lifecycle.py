@@ -60,7 +60,8 @@ def ensure_lifecycle_tables(con: sqlite3.Connection) -> None:
 def audit(con: sqlite3.Connection, run_id: str, task_id: str | None,
           timestamp: int, actor: str, event: str, details: dict[str, Any]) -> None:
     previous = con.execute(
-        "SELECT event_hash FROM cdef_audit_events ORDER BY id DESC LIMIT 1"
+        "SELECT event_hash FROM cdef_audit_events WHERE run_id=? ORDER BY id DESC LIMIT 1",
+        (run_id,)
     ).fetchone()
     previous_hash = previous["event_hash"] if previous else "0" * 64
     payload = {
@@ -168,11 +169,14 @@ def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
     expires = timestamp + LEASE_SECONDS
     attempts = row["attempts"] + 1
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    con.execute(
+    changed = con.execute(
         """UPDATE cdef_task_runtime SET status='leased',attempts=?,lease_hash=?,
-           lease_expires=?,worker_id=?,updated_at=? WHERE run_id=? AND task_id=?""",
-        (attempts, token_hash, expires, worker_id, timestamp, run_id, task_id),
+           lease_expires=?,worker_id=?,updated_at=?
+           WHERE run_id=? AND task_id=? AND status='approved' AND attempts=?""",
+        (attempts, token_hash, expires, worker_id, timestamp, run_id, task_id, row["attempts"]),
     )
+    if changed.rowcount != 1:
+        raise LifecycleError("claim_race", "Task was claimed concurrently; refresh runtime state")
     audit(con, run_id, task_id, timestamp, worker_id, "lease_issued",
           {"attempt": attempts, "lease_expires": expires})
     con.commit()

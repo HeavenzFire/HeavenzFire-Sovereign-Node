@@ -71,6 +71,35 @@ def ensure_lifecycle_tables(con: sqlite3.Connection) -> None:
         con.execute("ALTER TABLE cdef_task_runtime ADD COLUMN provenance TEXT")
     if "approval_worker" not in columns:
         con.execute("ALTER TABLE cdef_task_runtime ADD COLUMN approval_worker TEXT")
+
+    # Backfill valid pre-HFG audit rows. Invalid historical rows are left
+    # untouched and will be reported as missing/unverified by the glyph API.
+    legacy_rows = con.execute(
+        """SELECT e.* FROM cdef_audit_events e
+           LEFT JOIN cdef_audit_glyphs g ON g.event_id=e.id
+           WHERE g.event_id IS NULL ORDER BY e.id"""
+    ).fetchall()
+    for row in legacy_rows:
+        try:
+            payload = {
+                "run_id": row["run_id"], "task_id": row["task_id"],
+                "at": row["at"], "actor": row["actor"], "event": row["event"],
+                "details": json.loads(row["details_json"]),
+                "previous_hash": row["previous_hash"],
+            }
+            encoded_payload = _canonical(payload).encode("utf-8")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+        digest = hashlib.sha256(encoded_payload).hexdigest()
+        if not secrets.compare_digest(digest, row["event_hash"]):
+            continue
+        con.execute(
+            """INSERT OR IGNORE INTO cdef_audit_glyphs
+               (event_id,format_version,glyph_text,payload_sha256,payload_bytes)
+               VALUES(?,?,?,?,?)""",
+            (row["id"], "HFG-1", encode_record(encoded_payload),
+             digest, len(encoded_payload)),
+        )
     con.commit()
 
 
@@ -558,7 +587,8 @@ def glyph_records(con: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
             payload = decode_record(row["glyph_text"])
             decoded_hash = hashlib.sha256(payload).hexdigest()
             verified = (
-                len(payload) == row["payload_bytes"]
+                row["format_version"] == "HFG-1"
+                and len(payload) == row["payload_bytes"]
                 and secrets.compare_digest(decoded_hash, row["payload_sha256"])
                 and secrets.compare_digest(decoded_hash, row["event_hash"])
             )

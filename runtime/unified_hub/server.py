@@ -254,13 +254,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not exists:
                     return self.send_json(404, {"error": "cdef_run_not_found"})
                 records = glyph_records(con, parts[3])
+                event_count = con.execute(
+                    "SELECT COUNT(*) AS count FROM cdef_audit_events WHERE run_id=?",
+                    (parts[3],),
+                ).fetchone()["count"]
                 return self.send_json(200, {
                     "run_id": parts[3],
                     "format": "HFG-1",
                     "storage_mode": "dual_json_and_glyph",
                     "records": records,
                     "record_count": len(records),
-                    "all_integrity_verified": all(item["integrity_verified"] for item in records),
+                    "event_count": event_count,
+                    "all_integrity_verified": (
+                        len(records) == event_count
+                        and all(item["integrity_verified"] for item in records)
+                    ),
                 })
         if len(parts) == 5 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "schedule":
             with db() as con:

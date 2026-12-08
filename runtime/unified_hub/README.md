@@ -13,8 +13,9 @@ This directory contains the local control plane and the first Cross-Domain Execu
 - Persisted CDEF plan records with list/detail endpoints.
 - SQLite-backed worker capability registry with explicit heartbeats and stale-worker detection.
 - Deterministic capability matching and persisted schedule proposals; dependency-blocked tasks remain blocked.
+- Guardian-gated task lifecycle with live-worker checks, 60-second leases, three-attempt retry ceiling, structured output, independent verification, cancellation, and per-run hash-chained audit events.
 - Optional bearer token via HF_HUB_TOKEN.
-- No arbitrary task execution or worker dispatch is enabled. CDEF submissions are validated and persisted as plans only.
+- No arbitrary task execution or worker dispatch is enabled. Workers claim only Guardian-approved assignments and submit bounded structured results; a separate verifier must attest before a task becomes completed.
 
 ## Run on Windows PowerShell
 
@@ -103,6 +104,37 @@ Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8765/v1/cdef/runs/demo-run-
 
 The planner matches exact domain/operation capabilities, respects each worker's advertised concurrency limit, ignores stale heartbeats (90-second TTL), and uses a deterministic tie-break. Tasks with dependencies are marked blocked_on_dependencies; only dependency-free tasks are marked ready. Unmatched tasks are unschedulable. These are persisted proposals, not leases: no worker is contacted, no capacity is reserved, and no task is executed.
 
+## Guardian-gated task lifecycle
+
+A schedule proposal initializes task runtime records. Each task starts in `awaiting_guardian`
+(or `unschedulable` when no worker matches). The lifecycle API is explicit and
+auditable:
+
+- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/authorize — require a non-empty Guardian actor and reason.
+- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/claim — issue a 60-second lease only to the assigned worker with a heartbeat fresher than 90 seconds.
+- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/complete — accept a strict JSON object up to 64 KiB using the lease token and idempotency key.
+- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/verify — require a distinct verifier and a pass/fail decision with structured evidence.
+- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/cancel — cancel a non-terminal task and invalidate any active lease.
+- GET /v1/cdef/runs/{run_id}/runtime — inspect task states and the run's audit chain.
+
+A task is marked `completed` only after independent verification passes. A dependent
+task cannot be claimed until every dependency is completed. Expired leases can be
+reclaimed up to three total attempts; exhaustion marks the task failed. Lease tokens
+are random, returned once, and stored only as SHA-256 hashes. Claim updates use a
+compare-and-swap state transition to prevent two workers from receiving the same
+lease. Output submission is idempotent for a repeated idempotency key.
+
+The audit log is hash-chained per run. This makes edits detectable when the chain is
+verified, but it is not a substitute for externally anchored immutable storage.
+The Guardian actor is an API-level approval identity, not yet a cryptographically
+authenticated human identity or multi-party policy engine.
+
+**Execution boundary:** the lease authorizes structured result submission only.
+This milestone does not start worker processes, invoke PowerShell/shell, run browser
+actions, or interpret model output as commands. `execution_enabled` remains false.
+A real worker adapter, cryptographic Guardian identity, policy evaluation, external
+audit anchoring, and security review are still required before side-effecting execution.
+
 ## Existing endpoints
 
 - GET /health — local service health; no secrets returned.
@@ -120,6 +152,6 @@ The planner matches exact domain/operation capabilities, respects each worker's 
 - The browser must not receive model/provider secrets. Browser clients should call a local authenticated bridge, not hosted model APIs directly.
 - This is not yet a ChatGPT plugin or production OpenAPI service.
 - Connector entries are metadata until their adapters are implemented and tested.
-- Legacy tasks remain queued. CDEF schedule proposals are persisted but never dispatched; worker heartbeats are control-plane metadata only.
-- Successful validation is not Guardian authorization, worker execution, or independent verification.
-- Before enabling execution: implement a bounded worker lifecycle, capability allowlists, idempotency, cancellation, checkpoint recovery, Guardian approval, output verification, structured redaction, rate limiting, and security review.
+- Legacy tasks remain queued. The CDEF lifecycle now supports approvals, leases, structured result intake, independent verification, cancellation, and audit events, but it still does not launch workers or execute commands.
+- Guardian actor values are caller-supplied labels in this milestone; they are not yet authenticated identities. Hash-chained audit records are tamper-evident, not externally immutable.
+- Before enabling side-effecting execution: add authenticated worker identity, a real isolated worker adapter, policy enforcement, output redaction, rate limiting, external audit anchoring, and security review.

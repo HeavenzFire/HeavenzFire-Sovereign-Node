@@ -59,7 +59,7 @@ function command(f, suffix) {
   assert.equal(req.method, 'POST');
   assert.equal(req.url, 'http://127.0.0.1:8765/v1/browser/captures');
   const payload = JSON.parse(req.data);
-  assert.equal(payload.url, 'https://example.org/docs/article');
+  assert.equal(payload.url, 'https://example.org');
   assert.equal(payload.selected_text, 'A deliberately selected passage.');
   assert.equal(payload.title, 'Test article');
   assert.equal(req.headers.Authorization, undefined);

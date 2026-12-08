@@ -88,6 +88,9 @@ class WorkerRegistryTests(unittest.TestCase):
         workers = list_workers(self.con, 100)
         self.assertEqual([w["worker_id"] for w in find_capable(workers, "quantum", "bell-ghz")],
                          ["worker-a"])
+        self.assertEqual(find_capable(workers, "quantum", "bell-ghz", ["verify"]), [])
+        self.assertEqual([w["worker_id"] for w in find_capable(workers, "quantum", "bell-ghz", ["bell-ghz"])],
+                         ["worker-a"])
 
     def test_scheduler_only_assigns_allowlisted_operations_and_never_dispatches(self):
         worker = register_worker(self.con, self.worker(), 100)

@@ -211,5 +211,33 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertGreaterEqual(len(snapshot["audit_events"]), 8)
 
 
+    def test_guardian_blocks_non_allowlisted_operation(self):
+        worker = {"worker_id": "unsafe-capability", "capabilities": [
+            {"domain": "system", "operations": ["shell.exec"]}]}
+        self.assertEqual(self.request("POST", "/v1/cdef/workers/register", worker)[0], 201)
+        plan = request_payload()
+        plan["tasks"] = [{
+            "task_id": "unsafe", "domain": "system", "operation": "shell.exec",
+            "inputs": {}, "dependencies": [], "verification_profile": "exact",
+        }]
+        plan["run_id"] = "blocked-run"
+        self.assertEqual(self.request("POST", "/v1/cdef/runs", plan)[0], 201)
+        status, schedule = self.request("POST", "/v1/cdef/runs/blocked-run/schedule", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(schedule["assignments"][0]["state"], "BLOCKED")
+        self.assertEqual(schedule["assignments"][0]["reason"], "OPERATION_NOT_ALLOWLISTED")
+
+    def test_worker_registration_and_body_heartbeat_aliases(self):
+        worker = {"worker_id": "alias-worker", "capabilities": [
+            {"domain": "quantum", "operations": ["bell-ghz"]}]}
+        status, registered = self.request("POST", "/v1/cdef/workers/register", worker)
+        self.assertEqual(status, 201)
+        self.assertEqual(registered["state"], "ONLINE")
+        status, heartbeat = self.request("POST", "/v1/cdef/workers/heartbeat",
+                                          {"worker_id": "alias-worker"})
+        self.assertEqual(status, 200)
+        self.assertEqual(heartbeat["state"], "ONLINE")
+
+
 if __name__ == "__main__":
     unittest.main()

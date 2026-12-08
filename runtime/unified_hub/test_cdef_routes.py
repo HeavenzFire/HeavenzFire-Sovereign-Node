@@ -144,7 +144,7 @@ class CdefHubRouteTests(unittest.TestCase):
 
     def test_guardian_gated_lease_and_independent_verification_api(self):
         for worker in [
-            {"worker_id": "worker-a", "capabilities": [{"domain": "quantum", "operations": ["bell-ghz"]}]},
+            {"worker_id": "worker-a", "capabilities": [{"domain": "quantum", "operations": ["bell-ghz"]}, {"domain": "verification", "operations": ["verify"]}]},
             {"worker_id": "worker-b", "capabilities": [{"domain": "verification", "operations": ["verify"]}]},
         ]:
             self.assertEqual(self.request("POST", "/v1/cdef/workers", worker)[0], 201)

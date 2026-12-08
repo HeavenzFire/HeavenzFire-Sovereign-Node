@@ -68,6 +68,32 @@ class CdefHubRouteTests(unittest.TestCase):
         except HTTPError as exc:
             return exc.code, json.loads(exc.read().decode("utf-8"))
 
+    def test_tokenless_loopback_rejects_cross_site_origin(self):
+        payload = json.dumps({"worker_id": "cross-site-worker", "capabilities": [
+            {"domain": "quantum", "operations": ["bell-ghz"]}]}).encode("utf-8")
+        req = Request(
+            self.base + "/v1/cdef/workers/register", data=payload, method="POST",
+            headers={"Content-Type": "application/json", "Origin": "https://attacker.example"},
+        )
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(req, timeout=2)
+        self.assertEqual(denied.exception.code, 401)
+        status, listing = self.request("GET", "/v1/cdef/workers")
+        self.assertEqual(status, 200)
+        self.assertEqual(listing["workers"], [])
+
+    def test_post_rejects_simple_text_plain_json_content_type(self):
+        payload = json.dumps({"worker_id": "simple-post-worker", "capabilities": [
+            {"domain": "quantum", "operations": ["bell-ghz"]}]}).encode("utf-8")
+        req = Request(
+            self.base + "/v1/cdef/workers/register", data=payload, method="POST",
+            headers={"Content-Type": "text/plain"},
+        )
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(req, timeout=2)
+        self.assertEqual(denied.exception.code, 400)
+        self.assertIn("Content-Type", denied.exception.read().decode("utf-8"))
+
     def test_post_validates_and_persists_plan_without_dispatch(self):
         status, created = self.request("POST", "/v1/cdef/runs", request_payload())
         self.assertEqual(status, 201)

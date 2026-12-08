@@ -183,15 +183,18 @@ def claim_task(con: sqlite3.Connection, run_id: str, task_id: str,
             raise LifecycleError("attempt_limit_reached", "Task exhausted its retry budget")
         if row["status"] != "approved":
             raise LifecycleError("task_not_claimable", f"Task state is {row['status']}")
+        if row["assigned_worker"] != worker_id:
+            raise LifecycleError("worker_not_assigned", "Worker is not assigned to this task", 403)
         policy = latest_decision(con, run_id, task_id)
-        if not policy or not policy["allowed"] or policy.get("worker_id") != worker_id:
-            reason = policy["reason"] if policy else "GUARDIAN_DECISION_MISSING"
-            raise LifecycleError("guardian_denied", reason, 403)
+        if not policy:
+            raise LifecycleError("guardian_denied", "GUARDIAN_DECISION_MISSING", 403)
+        if not policy["allowed"]:
+            raise LifecycleError("guardian_denied", policy["reason"], 403)
+        if policy.get("worker_id") != worker_id:
+            raise LifecycleError("guardian_denied", "GUARDIAN_WORKER_BINDING_MISMATCH", 403)
         if row["approval_worker"] != worker_id:
             raise LifecycleError("approval_worker_mismatch",
                                  "Guardian approval is not bound to this worker assignment", 403)
-        if row["assigned_worker"] != worker_id:
-            raise LifecycleError("worker_not_assigned", "Worker is not assigned to this task", 403)
         registered = con.execute(
             "SELECT state,heartbeat_at,capabilities_json,max_concurrency "
             "FROM cdef_workers WHERE worker_id=?", (worker_id,)

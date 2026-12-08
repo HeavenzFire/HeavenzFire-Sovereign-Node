@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {WorkerRegistry,WorkerRegistryError}=require('./cdef-worker-registry.cjs');
 const {Guardian}=require('./cdef-guardian.cjs');
-const {topoSort,SchedulerError}=require('./cdef-scheduler.cjs');
+const {topoSort,SchedulerError,DeterministicScheduler}=require('./cdef-scheduler.cjs');
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'cdef-conformance-v1.json'),'utf8'));
 const clock=()=>fixture.clock.registered_at;
 const registry=new WorkerRegistry({clock});
@@ -22,6 +22,20 @@ for(const test of fixture.worker_capacity_cases){
     assert.throws(()=>local.register(test.worker_id,['bell-ghz'],['quantum'],test.input),
       error=>error instanceof WorkerRegistryError&&error.code===test.error,'worker capacity rejection '+test.name);
   }
+  checks++;
+}
+for(const test of fixture.capacity_scheduling_cases){
+  const localRegistry=new WorkerRegistry({clock});
+  localRegistry.register(test.worker.worker_id,[test.worker.operation],[test.worker.domain],{max_concurrency:test.worker.max_concurrency});
+  const scheduler=new DeterministicScheduler({clock});
+  const plan={plan_id:'capacity-'+test.name,tasks:test.tasks.map(task_id=>({
+    task_id,domain:test.worker.domain,operation:test.worker.operation,inputs:{},dependencies:[]
+  }))};
+  const result=scheduler.schedule(plan,localRegistry,new Guardian({clock}));
+  const assigned=result.assignments.filter(item=>item.worker_id===test.worker.worker_id);
+  const unassigned=result.assignments.filter(item=>item.worker_id===null);
+  assert.equal(assigned.length,test.expected_assigned_count,'capacity assigned count '+test.name);
+  assert.equal(unassigned.length,test.expected_unassigned_count,'capacity unassigned count '+test.name);
   checks++;
 }
 for(const test of fixture.capability_queries){

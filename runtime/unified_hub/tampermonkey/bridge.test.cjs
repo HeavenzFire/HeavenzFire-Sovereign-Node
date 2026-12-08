@@ -52,7 +52,7 @@ function command(f, suffix) {
 {
   const f = fixture();
   assert.equal(f.requests.length, 0, 'script load must not contact the Hub');
-  assert.equal(f.commands.size, 4);
+  assert.equal(f.commands.size, 5);
   command(f, 'Capture highlighted text')();
   assert.equal(f.requests.length, 1);
   const req = f.requests[0];
@@ -131,4 +131,57 @@ function command(f, suffix) {
   assert.equal(f.requests[0].headers.Authorization, 'Bearer secret-local-token');
 }
 
-console.log('PASS: Tampermonkey bridge tests (8 scenarios)');
+{
+  const promptResponses = ['qwen2.5:0.5b', 'Extract the main claims.'];
+  const f = fixture({ prompt: () => promptResponses.shift() });
+  command(f, 'Analyze latest capture with local Ollama')();
+  assert.equal(f.requests[0].method, 'GET');
+  assert.equal(f.requests[0].url, 'http://127.0.0.1:8765/v1/uim/ollama/health');
+  f.requests[0].onload({ status: 200, responseText: JSON.stringify({
+    status: 'connected', models: ['qwen2.5:0.5b', 'gemma3:1b']
+  }) });
+  assert.equal(f.requests[1].url, 'http://127.0.0.1:8765/v1/browser/captures');
+  f.requests[1].onload({ status: 200, responseText: JSON.stringify({ captures: [{
+    capture_id: 'capture-latest', source_url: 'https://example.org',
+    page_title: 'Local research', selected_text: 'Selected source passage.',
+    content_sha256: 'd'.repeat(64)
+  }] }) });
+  assert.equal(f.requests[2].url,
+    'http://127.0.0.1:8765/v1/browser/captures/capture-latest/analyze');
+  assert.equal(f.requests[2].timeout, 120000);
+  assert.deepEqual(JSON.parse(f.requests[2].data), {
+    model: 'qwen2.5:0.5b', question: 'Extract the main claims.'
+  });
+  f.requests[2].onload({ status: 200, responseText: JSON.stringify({
+    model: 'qwen2.5:0.5b', content: 'Main claim: a test result.',
+    content_sha256: 'd'.repeat(64), execution_enabled: false
+  }) });
+  assert.match(f.alerts.at(-1), /LOCAL OLLAMA ANALYSIS/);
+  assert.match(f.alerts.at(-1), /No task was created/);
+}
+
+{
+  const f = fixture();
+  command(f, 'Analyze latest capture with local Ollama')();
+  f.requests[0].onload({ status: 200, responseText: JSON.stringify({
+    status: 'connected', models: ['qwen2.5:0.5b']
+  }) });
+  f.requests[1].onload({ status: 200, responseText: JSON.stringify({ captures: [] }) });
+  assert.match(f.alerts.at(-1), /No saved browser captures/);
+  assert.equal(f.requests.length, 2);
+}
+
+{
+  const f = fixture({ confirmResult: false });
+  command(f, 'Analyze latest capture with local Ollama')();
+  f.requests[0].onload({ status: 200, responseText: JSON.stringify({
+    status: 'connected', models: ['qwen2.5:0.5b']
+  }) });
+  f.requests[1].onload({ status: 200, responseText: JSON.stringify({ captures: [{
+    capture_id: 'capture-1', source_url: 'https://example.org',
+    page_title: 'Title', selected_text: 'Do not send without confirmation.'
+  }] }) });
+  assert.equal(f.requests.length, 2, 'declined analysis must not call Ollama');
+}
+
+console.log('PASS: Tampermonkey bridge tests (11 scenarios)');

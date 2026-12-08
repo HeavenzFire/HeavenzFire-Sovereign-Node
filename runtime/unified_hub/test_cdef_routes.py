@@ -209,6 +209,7 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual({x["status"] for x in snapshot["tasks"]}, {"completed"})
         self.assertGreaterEqual(len(snapshot["audit_events"]), 8)
+        self.assertTrue(snapshot["audit_chain_valid"])
 
 
     def test_guardian_blocks_non_allowlisted_operation(self):

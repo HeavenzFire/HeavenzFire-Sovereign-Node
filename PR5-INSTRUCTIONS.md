@@ -43,3 +43,24 @@ Existing nested route aliases remain supported for compatibility.
 - Every Guardian decision is persisted with plan/task identity, allowed/denied, reason, and timestamp.
 - No energy measurement is inferred from a model result.
 - No merge until PR #4 and PR #5 checks are green and reviewed.
+
+## CommonJS reference runtime
+
+The requested standalone CommonJS layer is also included under runtime/unified_hub/:
+
+- cdef-worker-registry.cjs — JSONL-backed worker metadata registry and heartbeat liveness.
+- cdef-scheduler.cjs — stable DAG ordering, allowlisted assignment proposals, lease expiry/retry, cancellation, and structured completion validation.
+- cdef-guardian.cjs — fail-closed task policy and JSONL decision evidence.
+- cdef-worker-runtime.test.cjs — dependency-free regression harness.
+
+Run it from the repository root:
+
+    node runtime/unified_hub/cdef-worker-runtime.test.cjs
+
+A successful run ends with:
+
+    CDEF Worker Runtime: ALL TESTS PASS
+
+Important integration boundary: server.py remains the canonical Python/SQLite HTTP service. The CommonJS modules are a separately tested reference runtime; the Python server does not import or invoke them. The HTTP routes listed above are implemented by the Python runtime. Do not add subprocess execution to bridge the languages. Cross-language equivalence is not claimed until shared conformance fixtures prove it.
+
+The CommonJS registry JSONL adapter is append-only but does not provide multi-process locking. The CommonJS scheduler's task/lease state is in-memory and does not claim restart recovery. The Python/SQLite lifecycle remains the durable HTTP implementation.

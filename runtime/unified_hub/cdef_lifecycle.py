@@ -373,7 +373,10 @@ def verify_audit_chain(con: sqlite3.Connection, run_id: str) -> bool:
     ).fetchall()
     previous_hash = "0" * 64
     for row in rows:
-        details = json.loads(row["details_json"])
+        try:
+            details = json.loads(row["details_json"])
+        except (TypeError, json.JSONDecodeError):
+            return False
         payload = {
             "run_id": row["run_id"], "task_id": row["task_id"], "at": row["at"],
             "actor": row["actor"], "event": row["event"], "details": details,
@@ -381,7 +384,10 @@ def verify_audit_chain(con: sqlite3.Connection, run_id: str) -> bool:
         }
         if row["previous_hash"] != previous_hash:
             return False
-        digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+        try:
+            digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+        except LifecycleError:
+            return False
         if not secrets.compare_digest(digest, row["event_hash"]):
             return False
         previous_hash = row["event_hash"]

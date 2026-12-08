@@ -473,5 +473,42 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
 
+    def test_glyph_audit_export_restore_preserves_original_json(self):
+        worker = {
+            "worker_id": "glyph-worker",
+            "capabilities": [{"domain": "quantum", "operations": ["bell-ghz"]}],
+            "max_concurrency": 1,
+        }
+        self.assertEqual(self.request("POST", "/v1/cdef/workers/register", worker)[0], 201)
+        self.assertEqual(self.request("POST", "/v1/cdef/runs", request_payload())[0], 201)
+        self.assertEqual(self.request("POST", "/v1/cdef/runs/http-run-001/schedule", {})[0], 200)
+        status, approved = self.request(
+            "POST", "/v1/cdef/runs/http-run-001/tasks/prepare/authorize",
+            {"actor": "test-guardian", "reason": "approve bounded test task"},
+        )
+        self.assertEqual(status, 200)
+        status, exported = self.request("GET", "/v1/cdef/runs/http-run-001/glyphs")
+        self.assertEqual(status, 200)
+        self.assertTrue(exported["audit_chain_valid"])
+        self.assertGreaterEqual(len(exported["glyph_records"]), 1)
+        glyph = exported["glyph_records"][-1]["glyph_record"]
+        self.assertTrue(glyph.startswith("HF-CDEF-GLYPH/1:"))
+        status, restored = self.request("POST", "/v1/cdef/glyphs/restore", {"glyph_record": glyph})
+        self.assertEqual(status, 200)
+        self.assertEqual(restored["integrity"], "verified")
+        self.assertEqual(restored["restored"]["event"], "task_authorized")
+        self.assertEqual(json.loads(restored["original_json"]), restored["restored"])
+        status, snapshot = self.request("GET", "/v1/cdef/runs/http-run-001/runtime")
+        self.assertEqual(status, 200)
+        self.assertTrue(snapshot["audit_chain_valid"])
+        self.assertTrue(all("glyph" in item for item in snapshot["audit_events"]))
+
+    def test_glyph_restore_rejects_corrupt_payload(self):
+        status, body = self.request("POST", "/v1/cdef/glyphs/restore", {
+            "glyph_record": "HF-CDEF-GLYPH/1:𓏤:𓐍:𓀀𓀀:" + ("0" * 64),
+        })
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "invalid_glyph_record")
+
 if __name__ == "__main__":
     unittest.main()

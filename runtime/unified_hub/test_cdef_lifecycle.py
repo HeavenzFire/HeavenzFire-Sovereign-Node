@@ -23,9 +23,13 @@ class LifecycleTests(unittest.TestCase):
         self.con.execute("INSERT INTO cdef_runs VALUES(?,?)",
                          ("run-1", json.dumps(self.request)))
         self.con.execute("""CREATE TABLE cdef_workers(
-            worker_id TEXT PRIMARY KEY, state TEXT NOT NULL, heartbeat_at INTEGER NOT NULL)""")
-        self.con.executemany("INSERT INTO cdef_workers VALUES(?,?,?)",
-                             [("worker-a", "active", 100), ("worker-b", "active", 100)])
+            worker_id TEXT PRIMARY KEY, state TEXT NOT NULL, heartbeat_at INTEGER NOT NULL,
+            capabilities_json TEXT NOT NULL)""")
+        self.con.executemany("INSERT INTO cdef_workers VALUES(?,?,?,?)", [
+            ("worker-a", "active", 100, json.dumps([{"domain": "classical", "operations": ["prepare"]}])),
+            ("worker-b", "active", 100, json.dumps([{"domain": "verification", "operations": ["verify"]}])),
+            ("worker-c", "active", 100, json.dumps([{"domain": "classical", "operations": ["analyze"]}])),
+        ])
         ensure_lifecycle_tables(self.con)
         schedule = {"assignments": [
             {"task_id": "prepare", "worker_id": "worker-a", "state": "ready"},
@@ -81,7 +85,9 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(replay["idempotent_replay"])
         with self.assertRaisesRegex(LifecycleError, "differ from executing worker"):
             verify_task(self.con, "run-1", "prepare", "worker-a", "pass", {"check": "self"}, 105)
-        verified = verify_task(self.con, "run-1", "prepare", "independent-verifier",
+        with self.assertRaisesRegex(LifecycleError, "verification.verify"):
+            verify_task(self.con, "run-1", "prepare", "worker-c", "pass", {"check": "wrong capability"}, 105)
+        verified = verify_task(self.con, "run-1", "prepare", "worker-b",
                                 "pass", {"method": "exact comparison", "passed": True}, 106)
         self.assertEqual(verified["status"], "completed")
         self.assertEqual(runtime_snapshot(self.con, "run-1")["tasks"][0]["status"], "completed")

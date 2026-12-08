@@ -313,6 +313,28 @@ def cancel_task(con: sqlite3.Connection, run_id: str, task_id: str,
     return {"run_id": run_id, "task_id": task_id, "status": "cancelled"}
 
 
+def verify_audit_chain(con: sqlite3.Connection, run_id: str) -> bool:
+    """Recompute the per-run event chain and detect edits, deletion, or reordering."""
+    rows = con.execute(
+        "SELECT * FROM cdef_audit_events WHERE run_id=? ORDER BY id", (run_id,)
+    ).fetchall()
+    previous_hash = "0" * 64
+    for row in rows:
+        details = json.loads(row["details_json"])
+        payload = {
+            "run_id": row["run_id"], "task_id": row["task_id"], "at": row["at"],
+            "actor": row["actor"], "event": row["event"], "details": details,
+            "previous_hash": previous_hash,
+        }
+        if row["previous_hash"] != previous_hash:
+            return False
+        digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+        if not secrets.compare_digest(digest, row["event_hash"]):
+            return False
+        previous_hash = row["event_hash"]
+    return True
+
+
 def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
     rows = con.execute(
         "SELECT * FROM cdef_task_runtime WHERE run_id=? ORDER BY task_id", (run_id,)
@@ -323,6 +345,7 @@ def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
     ).fetchall()
     return {
         "run_id": run_id,
+        "audit_chain_valid": verify_audit_chain(con, run_id),
         "tasks": [{
             "task_id": r["task_id"], "status": r["status"],
             "assigned_worker": r["assigned_worker"], "attempts": r["attempts"],

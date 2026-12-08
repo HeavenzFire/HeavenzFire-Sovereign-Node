@@ -10,7 +10,7 @@ class GuardianTests(unittest.TestCase):
         self.con = sqlite3.connect(":memory:")
         self.con.row_factory = sqlite3.Row
         ensure_guardian_tables(self.con)
-        self.worker = {"worker_id": "worker-a"}
+        self.worker = {"worker_id": "worker-a", "state": "ONLINE"}
         self.task = {"task_id": "t1", "domain": "quantum", "operation": "bell-ghz", "inputs": {}}
 
     def tearDown(self):

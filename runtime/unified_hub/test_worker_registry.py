@@ -58,10 +58,11 @@ class WorkerRegistryTests(unittest.TestCase):
         self.con.execute("""CREATE TABLE cdef_task_runtime(
             run_id TEXT, task_id TEXT, status TEXT, assigned_worker TEXT,
             worker_id TEXT, lease_hash TEXT, lease_expires INTEGER,
-            approval_actor TEXT, approval_reason TEXT, updated_at INTEGER)""")
-        self.con.executemany("INSERT INTO cdef_task_runtime VALUES(?,?,?,?,?,?,?,?,?,?)", [
-            ("run-1", "leased-task", "leased", "worker-a", "worker-a", "hash", 150, "guardian", "ok", 100),
-            ("run-1", "approved-task", "approved", "worker-a", None, None, None, "guardian", "ok", 100),
+            approval_actor TEXT, approval_reason TEXT, approval_worker TEXT,
+            updated_at INTEGER)""")
+        self.con.executemany("INSERT INTO cdef_task_runtime VALUES(?,?,?,?,?,?,?,?,?,?,?)", [
+            ("run-1", "leased-task", "leased", "worker-a", "worker-a", "hash", 150, "guardian", "ok", "worker-a", 100),
+            ("run-1", "approved-task", "approved", "worker-a", None, None, None, "guardian", "ok", "worker-a", 100),
         ])
         result = sweep_workers(self.con, 281)
         self.assertEqual(result["leases_released"], 2)

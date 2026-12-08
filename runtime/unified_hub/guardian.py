@@ -81,7 +81,7 @@ def record_decision(con: sqlite3.Connection, plan_id: str, task: Any,
 
 def latest_decision(con: sqlite3.Connection, plan_id: str, task_id: str) -> dict[str, Any] | None:
     row = con.execute(
-        """SELECT plan_id,task_id,allowed,reason,timestamp
+        """SELECT plan_id,task_id,worker_id,allowed,reason,timestamp
            FROM cdef_guardian_decisions WHERE plan_id=? AND task_id=?
            ORDER BY id DESC LIMIT 1""",
         (plan_id, task_id),

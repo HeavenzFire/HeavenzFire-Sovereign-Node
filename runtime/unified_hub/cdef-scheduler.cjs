@@ -38,12 +38,16 @@ class DeterministicScheduler {
     const planId=plan&&(plan.plan_id||plan.run_id);
     if(!plan||typeof plan!=='object'||Array.isArray(plan)||typeof planId!=='string'||!planId.trim())throw new SchedulerError('INVALID_PLAN','plan_id or run_id is required');
     const tasks=Array.isArray(plan.tasks)?plan.tasks:null;if(!tasks)throw new SchedulerError('INVALID_PLAN','tasks must be an array');
-    const order=topoSort(tasks),byId=new Map(tasks.map(t=>[t.task_id,t]));this._expire(timestamp);
+    const order=topoSort(tasks),byId=new Map(tasks.map(t=>[t.task_id,t]));this.sweep(registry,timestamp);
     const states=new Map(),assignments=[];
     for(const id of order){
       const task=byId.get(id),deps=task.dependencies||[],prior=this.tasks.get(id);
       if(prior&&prior.plan_id!==planId)throw new SchedulerError('TASK_ID_CONFLICT','task_id already belongs to another plan: '+id);
       if(prior&&['CANCELLED','COMPLETED','BLOCKED'].includes(prior.state)){states.set(id,prior.state);assignments.push(this._snapshot(prior));continue;}
+      if(!task||typeof task.domain!=='string'||!task.domain.trim()||typeof task.operation!=='string'||!task.operation.trim()){
+        const decision=guardian&&typeof guardian.evaluate==='function'?guardian.evaluate(planId,task,null):null;
+        const r=this._upsert(id,planId,{state:'BLOCKED',reason:decision?decision.reason:'INVALID_CONTRACT',worker_id:null,lease:null});states.set(id,r.state);assignments.push(this._snapshot(r));continue;
+      }
       if(deps.some(dep=>['BLOCKED','CANCELLED'].includes(states.get(dep)))){
         const r=this._upsert(id,planId,{state:'BLOCKED',reason:'UPSTREAM_BLOCKED',worker_id:null,lease:null});states.set(id,r.state);assignments.push(this._snapshot(r));continue;
       }
@@ -51,7 +55,8 @@ class DeterministicScheduler {
         const r=this._upsert(id,planId,{state:'PENDING',reason:'DEPENDENCIES_PENDING',worker_id:null,lease:null});states.set(id,r.state);assignments.push(this._snapshot(r));continue;
       }
       if(!ALLOWED_OPERATIONS.has(task.operation)){
-        const r=this._upsert(id,planId,{state:'BLOCKED',reason:'OPERATION_NOT_ALLOWLISTED',worker_id:null,lease:null});states.set(id,r.state);assignments.push(this._snapshot(r));continue;
+        const decision=guardian&&typeof guardian.evaluate==='function'?guardian.evaluate(planId,task,null):null;
+        const r=this._upsert(id,planId,{state:'BLOCKED',reason:decision?decision.reason:'OPERATION_NOT_ALLOWLISTED',worker_id:null,lease:null});states.set(id,r.state);assignments.push(this._snapshot(r));continue;
       }
       if(!guardian||typeof guardian.evaluate!=='function'){
         const r=this._upsert(id,planId,{state:'BLOCKED',reason:'GUARDIAN_REQUIRED',worker_id:null,lease:null});states.set(id,r.state);assignments.push(this._snapshot(r));continue;

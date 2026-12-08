@@ -7,6 +7,7 @@ endpoint. External access must be added only with reviewed authentication/TLS.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -411,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
                 "capture_id": str(uuid.uuid4()), "created_at": now(),
                 "source_url": source_url, "source_host": parsed_url.hostname.lower(),
                 "page_title": title.strip(), "selected_text": selected_text.strip(),
-                "content_sha256": __import__("hashlib").sha256(canonical).hexdigest(),
+                "content_sha256": hashlib.sha256(canonical).hexdigest(),
             }
             with db() as con:
                 con.execute(

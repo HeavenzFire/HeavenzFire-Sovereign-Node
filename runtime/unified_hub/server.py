@@ -442,6 +442,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 5 and parts[:3] == ["v1", "browser", "captures"] and parts[4] == "task":
             capture_id = parts[3]
             with db() as con:
+                con.execute("BEGIN IMMEDIATE")
                 existing = con.execute(
                     """SELECT t.* FROM browser_capture_tasks b
                        JOIN tasks t ON t.id=b.task_id WHERE b.capture_id=?""",

@@ -95,10 +95,11 @@ class LifecycleTests(unittest.TestCase):
                           lease["lease_token"], "attempt-1", {"answer": 42},
                           self.output_hash({"answer": 42}), "unverified", 103)
         self.assertEqual(invalid_provenance.exception.code, "invalid_provenance")
-        with self.assertRaisesRegex(LifecycleError, "output_hash_mismatch"):
+        with self.assertRaises(LifecycleError) as hash_mismatch:
             complete_task(self.con, "run-1", "prepare", "worker-a",
                           lease["lease_token"], "attempt-1", {"answer": 42},
                           "0" * 64, "analytical", 103)
+        self.assertEqual(hash_mismatch.exception.code, "output_hash_mismatch")
         result = complete_task(self.con, "run-1", "prepare", "worker-a",
                                lease["lease_token"], "attempt-1", {"answer": 42},
                                self.output_hash({"answer": 42}), "analytical", 103)

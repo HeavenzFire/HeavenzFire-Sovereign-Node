@@ -1,5 +1,6 @@
 'use strict';
-const test=require('node:test');
+const cases=[];
+function test(name,fn){cases.push({name,fn});}
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
@@ -32,3 +33,13 @@ test('Guardian accepts energy only with explicit measured value and unit',()=>{c
 test('offline worker sweep releases its lease',()=>{const f=fixture();f.worker();f.scheduler.schedule(f.plan(),f.registry,f.guardian);f.advance(180_001);const r=f.scheduler.sweep(f.registry);assert.deepEqual(r.leases_released,['task-a']);assert.equal(f.scheduler.get('task-a').state,'PENDING');assert.equal(f.scheduler.get('task-a').reason,'WORKER_OFFLINE');});
 test('Guardian writes JSONL decisions with required audit fields',()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cdef-guardian-'));try{const file=path.join(dir,'guardian.jsonl'),g=new Guardian({filePath:file,clock:()=>42});g.evaluate('plan-a',{task_id:'t',domain:'quantum',operation:'bell-ghz'},null);const row=JSON.parse(fs.readFileSync(file,'utf8').trim());assert.deepEqual(row,{plan_id:'plan-a',task_id:'t',allowed:false,reason:'UNKNOWN_WORKER',timestamp:42});}finally{fs.rmSync(dir,{recursive:true,force:true});}});
 test('unknown dependency is rejected before scheduling',()=>{assert.throws(()=>topoSort([{task_id:'a',dependencies:['missing']}]),e=>e.code==='UNKNOWN_DEPENDENCY');});
+
+(async()=>{
+ let failures=0;
+ for(const item of cases){
+  try{await item.fn();process.stdout.write('ok - '+item.name+'\\n');}
+  catch(error){failures++;process.stderr.write('not ok - '+item.name+'\\n'+(error.stack||error)+'\\n');}
+ }
+ if(failures){process.stderr.write('CDEF Worker Runtime: '+failures+' TESTS FAILED\\n');process.exitCode=1;}
+ else process.stdout.write('CDEF Worker Runtime: ALL TESTS PASS\\n');
+})();

@@ -1,4 +1,5 @@
 """HTTP integration tests for persisted CDEF plans."""
+import hashlib
 import json
 import tempfile
 import threading
@@ -20,8 +21,8 @@ def request_payload():
         "tasks": [
             {
                 "task_id": "prepare",
-                "domain": "classical",
-                "operation": "prepare",
+                "domain": "quantum",
+                "operation": "bell-ghz",
                 "inputs": {"value": 5},
                 "dependencies": [],
                 "verification_profile": "exact",
@@ -29,7 +30,7 @@ def request_payload():
             {
                 "task_id": "verify",
                 "domain": "verification",
-                "operation": "check",
+                "operation": "verify",
                 "inputs": {},
                 "dependencies": ["prepare"],
                 "verification_profile": "independent",
@@ -105,14 +106,14 @@ class CdefHubRouteTests(unittest.TestCase):
     def test_register_worker_and_persist_schedule_proposal(self):
         worker = {
             "worker_id": "local-classical-1",
-            "capabilities": [{"domain": "classical", "operations": ["prepare"]},
-                             {"domain": "verification", "operations": ["check"]}],
+            "capabilities": [{"domain": "quantum", "operations": ["bell-ghz"]},
+                             {"domain": "verification", "operations": ["verify"]}],
             "max_concurrency": 2,
             "metadata": {"runtime": "test"},
         }
         status, registered = self.request("POST", "/v1/cdef/workers", worker)
         self.assertEqual(status, 201)
-        self.assertEqual(registered["state"], "active")
+        self.assertEqual(registered["state"], "ONLINE")
 
         status, _ = self.request("POST", "/v1/cdef/runs", request_payload())
         self.assertEqual(status, 201)
@@ -121,7 +122,7 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertFalse(schedule["dispatch_enabled"])
         self.assertFalse(schedule["worker_contacted"])
         self.assertEqual([a["state"] for a in schedule["assignments"]],
-                         ["ready", "blocked_on_dependencies"])
+                         ["READY", "PENDING"])
 
         status, saved = self.request("GET", "/v1/cdef/runs/http-run-001/schedule")
         self.assertEqual(status, 200)
@@ -136,15 +137,15 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/v1/cdef/workers", worker)[0], 201)
         status, heartbeat = self.request("POST", "/v1/cdef/workers/heartbeat-worker/heartbeat", {})
         self.assertEqual(status, 200)
-        self.assertEqual(heartbeat["state"], "active")
+        self.assertEqual(heartbeat["state"], "ONLINE")
         status, listing = self.request("GET", "/v1/cdef/workers")
         self.assertEqual(status, 200)
         self.assertEqual(listing["workers"][0]["worker_id"], "heartbeat-worker")
 
     def test_guardian_gated_lease_and_independent_verification_api(self):
         for worker in [
-            {"worker_id": "worker-a", "capabilities": [{"domain": "classical", "operations": ["prepare"]}]},
-            {"worker_id": "worker-b", "capabilities": [{"domain": "verification", "operations": ["check", "verify"]}]},
+            {"worker_id": "worker-a", "capabilities": [{"domain": "quantum", "operations": ["bell-ghz"]}]},
+            {"worker_id": "worker-b", "capabilities": [{"domain": "verification", "operations": ["verify"]}]},
         ]:
             self.assertEqual(self.request("POST", "/v1/cdef/workers", worker)[0], 201)
         self.assertEqual(self.request("POST", "/v1/cdef/runs", request_payload())[0], 201)
@@ -177,6 +178,7 @@ class CdefHubRouteTests(unittest.TestCase):
         status, submitted = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/prepare/complete", {
             "worker_id": "worker-a", "lease_token": lease["lease_token"],
             "idempotency_key": "prepare-once", "output": {"prepared": True},
+            "outputHash": hashlib.sha256(b'{"prepared":true}').hexdigest(), "provenance": "analytical",
         })
         self.assertEqual(status, 200)
         self.assertEqual(submitted["status"], "awaiting_verification")
@@ -193,6 +195,7 @@ class CdefHubRouteTests(unittest.TestCase):
         status, output2 = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/verify/complete", {
             "worker_id": "worker-b", "lease_token": lease2["lease_token"],
             "idempotency_key": "verify-once", "output": {"verified": True},
+            "outputHash": hashlib.sha256(b'{"verified":true}').hexdigest(), "provenance": "simulated",
         })
         self.assertEqual(status, 200)
         status, final = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/verify/verify", {

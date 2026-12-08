@@ -49,7 +49,7 @@ class DeterministicScheduler {
         const decision=guardian&&typeof guardian.evaluate==='function'?guardian.evaluate(planId,task,null):null;
         const r=this._upsert(id,planId,{state:'BLOCKED',reason:decision?decision.reason:'INVALID_CONTRACT',worker_id:null,lease:null});states.set(id,r.state);assignments.push(this._snapshot(r));continue;
       }
-      if(deps.some(dep=>['BLOCKED','CANCELLED'].includes(states.get(dep)))){
+      if(deps.some(dep=>['BLOCKED','CANCELLED','FAILED'].includes(states.get(dep)))){
         const r=this._upsert(id,planId,{state:'BLOCKED',reason:'UPSTREAM_BLOCKED',worker_id:null,lease:null});states.set(id,r.state);assignments.push(this._snapshot(r));continue;
       }
       if(deps.some(dep=>states.get(dep)!=='COMPLETED')){

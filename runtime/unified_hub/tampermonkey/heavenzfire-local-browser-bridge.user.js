@@ -82,7 +82,7 @@
     }
 
     // Omit query strings and fragments because they can contain session or tracking tokens.
-    const sourceUrl = location.origin + location.pathname;
+    const sourceUrl = location.origin;
     const preview = selection.length > 500 ? selection.slice(0, 500) + '…' : selection;
     if (!window.confirm('Send only this highlighted text to your local Unified Hub?\n\n' +
         document.title.slice(0, 160) + '\n' + sourceUrl + '\n\n' + preview)) return;

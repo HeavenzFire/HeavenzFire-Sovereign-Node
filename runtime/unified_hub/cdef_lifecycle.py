@@ -86,17 +86,22 @@ def audit(con: sqlite3.Connection, run_id: str, task_id: str | None,
 def initialize_run(con: sqlite3.Connection, run_id: str, schedule: dict[str, Any],
                    timestamp: int) -> None:
     for item in schedule["assignments"]:
+        initial_state = "blocked" if item["state"] == "BLOCKED" else (
+            "unschedulable" if item["state"] == "PENDING" and not item.get("worker_id") else (
+                "pending" if item["state"] == "PENDING" else "awaiting_guardian"
+            )
+        )
         con.execute(
-            """INSERT OR IGNORE INTO cdef_task_runtime
+            """INSERT INTO cdef_task_runtime
                (run_id,task_id,status,assigned_worker,updated_at)
-               VALUES(?,?,?,?,?)""",
-            (run_id, item["task_id"],
-             "blocked" if item["state"] == "BLOCKED" else (
-                 "unschedulable" if item["state"] == "PENDING" and not item.get("worker_id") else (
-                     "pending" if item["state"] == "PENDING" else "awaiting_guardian"
-                 )
-             ),
-             item.get("worker_id"), timestamp),
+               VALUES(?,?,?,?,?)
+               ON CONFLICT(run_id,task_id) DO UPDATE SET
+                 status=excluded.status, assigned_worker=excluded.assigned_worker,
+                 approval_actor=NULL, approval_reason=NULL, updated_at=excluded.updated_at
+               WHERE cdef_task_runtime.status IN
+                 ('awaiting_guardian','pending','unschedulable','blocked')
+                 AND cdef_task_runtime.lease_hash IS NULL""",
+            (run_id, item["task_id"], initial_state, item.get("worker_id"), timestamp),
         )
     con.commit()
 

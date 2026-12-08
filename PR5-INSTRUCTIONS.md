@@ -38,8 +38,8 @@ Existing nested route aliases remain supported for compatibility.
 - Only bell-ghz, laplace-div, hfwbc-compress, gyroid-3d, vortex-loop, grant-exact, provenance-hash, pixel-render, verify, and inference.chat are allowlisted.
 - Guardian denies malformed tasks, non-allowlisted operations, unmeasured energy claims, exec_as_command=true, unknown/non-ONLINE workers, and inference.chat without a model identifier.
 - Workers become SUSPECT after 90 seconds and OFFLINE after 180 seconds without heartbeat. Heartbeat restores ONLINE; offline leases are released for Guardian review.
-- Lease duration is 90 seconds. Retry attempts are bounded.
-- Completion requires a matching SHA-256 outputHash and provenance emulated, simulated, analytical, or measured.
+- Lease duration is 90 seconds. CommonJS reference-runtime retries are capped at 3 attempts by default (configurable in-process); the durable Python lifecycle applies its own persisted retry policy.
+- Completion requires a matching SHA-256 outputHash, provenance emulated, simulated, analytical, or measured, and the assigned worker identity plus the exact unguessable lease capability.
 - Every Guardian decision is persisted with plan/task identity, allowed/denied, reason, and timestamp.
 - No energy measurement is inferred from a model result.
 - No merge until PR #4 and PR #5 checks are green and reviewed.

@@ -11,9 +11,9 @@ This directory contains the local control plane and the first Cross-Domain Execu
 - CDEF v1.0.0 request validation with canonical JSON SHA-256 input hashing.
 - Deterministic topological ordering and rejection of duplicate task IDs, duplicate dependencies, unknown dependencies, self-dependencies, and dependency cycles.
 - Persisted CDEF plan records with list/detail endpoints.
-- SQLite-backed worker capability registry with explicit heartbeats and stale-worker detection.
-- Deterministic capability matching and persisted schedule proposals; dependency-blocked tasks remain blocked.
-- Guardian-gated task lifecycle with live-worker checks, 60-second leases, three-attempt retry ceiling, structured output, independent verification, cancellation, and per-run hash-chained audit events.
+- SQLite-backed worker capability registry with ONLINE/SUSPECT/OFFLINE heartbeat states, explicit recovery, and offline lease release.
+- Deterministic capability matching and persisted proposals; only allowlisted operations are eligible, Guardian decisions are fail-closed, and blocked dependencies cascade.
+- Guardian-gated task lifecycle with live-worker checks, 90-second leases, three-attempt retry ceiling, SHA-256-checked outputs with explicit provenance, independent verification, cancellation, and per-run hash-chained audit events.
 - Optional bearer token via HF_HUB_TOKEN.
 - No arbitrary task execution or worker dispatch is enabled. Workers claim only Guardian-approved assignments and submit bounded structured results; a separate verifier must attest before a task becomes completed.
 
@@ -71,9 +71,9 @@ In a second PowerShell window:
 - POST /v1/cdef/runs — validate and persist a CDEF plan.
 - GET /v1/cdef/runs — list the latest 100 plans.
 - GET /v1/cdef/runs/{run_id} — retrieve the plan and its validated metadata.
-- POST /v1/cdef/workers — register or update a worker's declared capabilities.
+- POST /v1/cdef/workers/register (and compatibility alias POST /v1/cdef/workers) — register or update a worker's declared capabilities.
 - GET /v1/cdef/workers — list workers and heartbeat freshness.
-- POST /v1/cdef/workers/{worker_id}/heartbeat — refresh a registered worker heartbeat.
+- POST /v1/cdef/workers/heartbeat with `worker_id` in the JSON body (and compatibility alias POST /v1/cdef/workers/{worker_id}/heartbeat) — refresh a registered worker heartbeat.
 - POST /v1/cdef/runs/{run_id}/schedule — create and persist a non-executing schedule proposal.
 - GET /v1/cdef/runs/{run_id}/schedule — retrieve the persisted proposal.
 
@@ -102,7 +102,7 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/cdef/runs/demo-run
 Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8765/v1/cdef/runs/demo-run-001/schedule' -Headers $headers
 ```
 
-The planner matches exact domain/operation capabilities, respects each worker's advertised concurrency limit, ignores stale heartbeats (90-second TTL), and uses a deterministic tie-break. Tasks with dependencies are marked blocked_on_dependencies; only dependency-free tasks are marked ready. Unmatched tasks are unschedulable. These are persisted proposals, not leases: no worker is contacted, no capacity is reserved, and no task is executed.
+The planner matches exact domain/operation capabilities, respects each worker's advertised concurrency limit, excludes SUSPECT/OFFLINE workers, and uses deterministic task/worker ordering. Workers become SUSPECT after 90 seconds without a heartbeat and OFFLINE after 180 seconds; a heartbeat restores ONLINE and resets missed-heartbeat state. OFFLINE transitions release leases and return affected tasks to Guardian review. Only these operations are schedulable: `bell-ghz`, `laplace-div`, `hfwbc-compress`, `gyroid-3d`, `vortex-loop`, `grant-exact`, `provenance-hash`, `pixel-render`, `verify`, and `inference.chat`. All schedule assignments pass Guardian policy before becoming READY. Dependency tasks remain PENDING until prerequisites complete; BLOCKED/CANCELLED dependencies cascade as `UPSTREAM_BLOCKED`. Proposals are not dispatch: no worker is contacted, no process is started, and no command is executed.
 
 ## Guardian-gated task lifecycle
 
@@ -111,10 +111,10 @@ A schedule proposal initializes task runtime records. Each task starts in `await
 auditable:
 
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/authorize — require a non-empty Guardian actor and reason.
-- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/claim — issue a 60-second lease only to the assigned worker with a heartbeat fresher than 90 seconds.
-- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/complete — accept a strict JSON object up to 64 KiB using the lease token and idempotency key.
+- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/claim — issue a 90-second lease only to the assigned worker with a heartbeat fresher than 90 seconds.
+- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/complete (and POST /v1/cdef/tasks/{task_id}/complete with `run_id` in the body) — accept a strict JSON object up to 64 KiB using the lease token, idempotency key, matching `outputHash`, and provenance `emulated`, `simulated`, `analytical`, or `measured`.
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/verify — require a distinct verifier and a pass/fail decision with structured evidence.
-- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/cancel — cancel a non-terminal task and invalidate any active lease.
+- POST /v1/cdef/runs/{run_id}/tasks/{task_id}/cancel (and POST /v1/cdef/tasks/{task_id}/cancel with `run_id` in the body) — cancel a non-terminal task and invalidate any active lease.
 - GET /v1/cdef/runs/{run_id}/runtime — inspect task states and the run's audit chain.
 
 A task is marked `completed` only after independent verification passes. The verifier must be a different registered worker with a fresh heartbeat and an explicit `verification.verify` capability. A dependent task cannot be claimed until every dependency is completed. Expired leases can be
@@ -154,3 +154,9 @@ audit anchoring, and security review are still required before side-effecting ex
 - Legacy tasks remain queued. The CDEF lifecycle now supports approvals, leases, structured result intake, independent verification, cancellation, and audit events, but it still does not launch workers or execute commands.
 - Guardian actor values are caller-supplied labels in this milestone; they are not yet authenticated identities. Hash-chained audit records are tamper-evident, not externally immutable.
 - Before enabling side-effecting execution: add authenticated worker identity, a real isolated worker adapter, policy enforcement, output redaction, rate limiting, external audit anchoring, and security review.
+
+## Guardian and result integrity
+
+The Guardian policy is fail-closed and records every scheduling decision in SQLite with `plan_id`, `task_id`, `allowed`, `reason`, and `timestamp`. The scheduler does not mark a task READY unless the operation is allowlisted, the worker is known and ONLINE, and Guardian policy allows it. The allowlist is intentionally narrow and must be changed through reviewed code and tests.
+
+Result completion requires the caller-supplied `outputHash` to equal the SHA-256 digest of canonical JSON output. It also requires one explicit provenance value: `emulated`, `simulated`, `analytical`, or `measured`. Reusing an idempotency key with different output is rejected. These provenance labels classify submitted evidence; they do not independently prove that a physical measurement occurred.

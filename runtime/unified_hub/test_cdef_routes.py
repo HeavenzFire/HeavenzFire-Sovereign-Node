@@ -93,6 +93,7 @@ class CdefHubRouteTests(unittest.TestCase):
         status, body = self.request("POST", "/v1/cdef/runs", invalid)
         self.assertEqual(status, 400)
         self.assertEqual(body["error"], "invalid_cdef_request")
+        self.assertEqual(body["code"], "DAG_CYCLE")
         status, listing = self.request("GET", "/v1/cdef/runs")
         self.assertEqual(status, 200)
         self.assertEqual(listing["runs"], [])

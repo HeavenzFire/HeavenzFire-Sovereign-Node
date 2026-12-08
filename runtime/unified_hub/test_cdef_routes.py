@@ -215,7 +215,7 @@ class CdefHubRouteTests(unittest.TestCase):
 
     def test_guardian_blocks_non_allowlisted_operation(self):
         worker = {"worker_id": "unsafe-capability", "capabilities": [
-            {"domain": "system", "operations": ["shell.exec"]}]}
+            {"domain": "system", "operations": ["verify"]}]}
         self.assertEqual(self.request("POST", "/v1/cdef/workers/register", worker)[0], 201)
         plan = request_payload()
         plan["tasks"] = [{

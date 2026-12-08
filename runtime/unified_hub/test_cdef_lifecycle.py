@@ -106,6 +106,10 @@ class LifecycleTests(unittest.TestCase):
                                lease["lease_token"], "attempt-1", {"answer": 42},
                                self.output_hash({"answer": 42}), "analytical", 104)
         self.assertTrue(replay["idempotent_replay"])
+        with self.assertRaisesRegex(LifecycleError, "idempotency_conflict"):
+            complete_task(self.con, "run-1", "prepare", "worker-a",
+                          lease["lease_token"], "attempt-1", {"answer": 43},
+                          self.output_hash({"answer": 43}), "analytical", 104)
         with self.assertRaisesRegex(LifecycleError, "differ from executing worker"):
             verify_task(self.con, "run-1", "prepare", "worker-a", "pass", {"check": "self"}, 105)
         with self.assertRaisesRegex(LifecycleError, "verification.verify"):
@@ -114,6 +118,15 @@ class LifecycleTests(unittest.TestCase):
                                 "pass", {"method": "exact comparison", "passed": True}, 106)
         self.assertEqual(verified["status"], "completed")
         self.assertEqual(runtime_snapshot(self.con, "run-1")["tasks"][0]["status"], "completed")
+
+    def test_measured_provenance_requires_measurement_evidence(self):
+        self.approve()
+        lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+        output = {"result": 12}
+        with self.assertRaisesRegex(LifecycleError, "measurement_evidence_required"):
+            complete_task(self.con, "run-1", "prepare", "worker-a",
+                          lease["lease_token"], "measured-once", output,
+                          self.output_hash(output), "measured", 103)
 
     def test_worker_global_concurrency_limit_applies_across_runs(self):
         self.approve()

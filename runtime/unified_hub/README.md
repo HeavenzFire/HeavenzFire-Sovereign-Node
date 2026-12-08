@@ -238,7 +238,7 @@ unchanged; glyphs are derived views, not replacements for the persisted JSON.
 - The payload encodes the exact UTF-8 JSON text as two hieroglyph symbols per
   byte, with a SHA-256 digest. Whitespace, key order, and Unicode are preserved.
 - The format is versioned as `HF-CDEF-GLYPH/1`; the decoder rejects unknown
-  symbols, malformed UTF-8/JSON, unsupported versions, oversized records,
+  symbols, malformed UTF-8/JSON, unsupported versions, records over 160000 UTF-8 bytes,
   and checksum mismatches.
 
 ### Inspect, copy, export, restore

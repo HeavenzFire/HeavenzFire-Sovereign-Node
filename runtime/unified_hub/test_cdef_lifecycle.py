@@ -141,7 +141,7 @@ class LifecycleTests(unittest.TestCase):
             {"task_id": "extra", "worker_id": "worker-a", "state": "READY"}
         ]}, 103)
         record_decision(self.con, "run-2", extra_request["tasks"][0],
-                        {"worker_id": "worker-a"}, 103)
+                        {"worker_id": "worker-a", "state": "ONLINE"}, 103)
         authorize_task(self.con, "run-2", "extra", "guardian-1",
                        "approved second run", 104)
         self.con.execute("UPDATE cdef_workers SET heartbeat_at=104 WHERE worker_id='worker-a'")

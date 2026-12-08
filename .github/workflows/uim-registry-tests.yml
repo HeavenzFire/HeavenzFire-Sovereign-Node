@@ -6,6 +6,7 @@ on:
       - "runtime/uim/**"
       - "runtime/unified_hub/**"
       - "runtime/control_relay/**"
+      - "chrome-extension/**"
       - ".github/workflows/uim-registry-tests.yml"
   pull_request:
     paths:
@@ -75,6 +76,18 @@ jobs:
           node-version: "22"
       - name: Run browser bridge tests
         run: node runtime/unified_hub/tampermonkey/bridge.test.cjs
+
+  chrome-extension-tests:
+    name: Chrome extension permission and safety contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Run Chrome extension contract tests
+        run: node chrome-extension/extension.test.cjs
 
   relay-safety-tests:
     name: Control relay safety contracts

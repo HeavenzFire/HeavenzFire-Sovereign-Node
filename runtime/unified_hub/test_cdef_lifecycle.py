@@ -227,6 +227,33 @@ class LifecycleTests(unittest.TestCase):
             for event in runtime_snapshot(self.con, "run-1")["audit_events"]
         ))
 
+    def test_lease_expires_at_exact_deadline(self):
+        self.approve()
+        lease1 = self.claim("worker-a", 102)
+        lease2 = self.claim("worker-a", lease1["lease_expires"])
+        self.assertEqual(lease2["attempt"], 2)
+        self.assertEqual(lease2["lease_expires"], lease1["lease_expires"] + 90)
+
+    def test_completion_at_exact_deadline_is_rejected_and_expiry_committed(self):
+        self.approve()
+        lease = self.claim("worker-a", 102)
+        output = {"answer": 19}
+        with self.assertRaisesRegex(LifecycleError, "Lease expired"):
+            complete_task(self.con, "run-1", "prepare", "worker-a", lease["lease_token"],
+                          "deadline-case", output, self.output_hash(output), "analytical",
+                          lease["lease_expires"])
+        row = self.con.execute(
+            "SELECT status,lease_hash,lease_expires FROM cdef_task_runtime "
+            "WHERE run_id='run-1' AND task_id='prepare'"
+        ).fetchone()
+        self.assertEqual(row["status"], "approved")
+        self.assertIsNone(row["lease_hash"])
+        self.assertIsNone(row["lease_expires"])
+        self.assertTrue(any(
+            event["event"] == "lease_expired"
+            for event in runtime_snapshot(self.con, "run-1")["audit_events"]
+        ))
+
     def test_retry_exhaustion_cascades_to_dependent_tasks(self):
         self.approve()
         lease1 = self.claim("worker-a", 102)

@@ -40,9 +40,14 @@ class LifecycleTests(unittest.TestCase):
         return authorize_task(self.con, "run-1", task, "guardian-1",
                               "approved bounded test operation", 101)
 
+    def claim(self, worker_id, timestamp, task="prepare"):
+        self.con.execute("UPDATE cdef_workers SET heartbeat_at=? WHERE worker_id=?",
+                         (timestamp, worker_id))
+        return claim_task(self.con, "run-1", task, worker_id, timestamp)
+
     def test_guardian_approval_is_required_before_claim(self):
         with self.assertRaisesRegex(LifecycleError, "awaiting_guardian"):
-            claim_task(self.con, "run-1", "prepare", "worker-a", 102)
+            self.claim("worker-a", 102)
         self.approve()
         lease = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
         self.assertEqual(lease["status"], "leased")
@@ -52,12 +57,18 @@ class LifecycleTests(unittest.TestCase):
     def test_only_assigned_worker_can_claim(self):
         self.approve()
         with self.assertRaisesRegex(LifecycleError, "not assigned"):
-            claim_task(self.con, "run-1", "prepare", "worker-b", 102)
+            self.claim("worker-b", 102)
+
+    def test_stale_worker_cannot_claim(self):
+        self.approve()
+        self.con.execute("UPDATE cdef_workers SET heartbeat_at=0 WHERE worker_id='worker-a'")
+        with self.assertRaisesRegex(LifecycleError, "fresh heartbeat"):
+            claim_task(self.con, "run-1", "prepare", "worker-a", 200)
 
     def test_dependency_must_be_independently_completed(self):
         self.approve("verify")
         with self.assertRaisesRegex(LifecycleError, "Dependency prepare"):
-            claim_task(self.con, "run-1", "verify", "worker-b", 102)
+            self.claim("worker-b", 102, "verify")
 
     def test_output_requires_lease_and_independent_verification(self):
         self.approve()
@@ -78,12 +89,12 @@ class LifecycleTests(unittest.TestCase):
     def test_expired_lease_retries_are_bounded(self):
         self.approve()
         lease1 = claim_task(self.con, "run-1", "prepare", "worker-a", 102)
-        lease2 = claim_task(self.con, "run-1", "prepare", "worker-a", lease1["lease_expires"] + 1)
+        lease2 = self.claim("worker-a", lease1["lease_expires"] + 1)
         self.assertEqual(lease2["attempt"], 2)
-        lease3 = claim_task(self.con, "run-1", "prepare", "worker-a", lease2["lease_expires"] + 1)
+        lease3 = self.claim("worker-a", lease2["lease_expires"] + 1)
         self.assertEqual(lease3["attempt"], 3)
         with self.assertRaisesRegex(LifecycleError, "exhausted"):
-            claim_task(self.con, "run-1", "prepare", "worker-a", lease3["lease_expires"] + 1)
+            self.claim("worker-a", lease3["lease_expires"] + 1)
 
     def test_cancellation_invalidates_live_lease(self):
         self.approve()

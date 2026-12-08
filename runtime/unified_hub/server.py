@@ -24,6 +24,8 @@ if str(UIM_ROOT) not in __import__("sys").path:
 from ollama_adapter import OllamaAdapter, OllamaError
 from openai_adapter import OpenAIAdapter, OpenAIAdapterError
 from contracts import ContractError, validate_execution_request
+from worker_registry import (WorkerRegistryError, ensure_worker_tables,
+    register_worker, heartbeat_worker, list_workers, build_schedule)
 
 DB_PATH = Path(os.environ.get("HF_HUB_DB", str(ROOT / "hub.sqlite3")))
 HOST = os.environ.get("HF_HUB_HOST", "127.0.0.1")
@@ -72,6 +74,7 @@ def db() -> sqlite3.Connection:
       status TEXT NOT NULL, created_at INTEGER NOT NULL
     );
     """)
+    ensure_worker_tables(con)
     con.commit()
     return con
 
@@ -194,6 +197,10 @@ class Handler(BaseHTTPRequestHandler):
             with db() as con:
                 rows = con.execute("SELECT * FROM tasks ORDER BY created_at DESC LIMIT 100").fetchall()
             return self.send_json(200, {"tasks": [task_dict(r) for r in rows]})
+        if parsed.path == "/v1/cdef/workers":
+            with db() as con:
+                workers = list_workers(con, now())
+            return self.send_json(200, {"workers": workers})
         if parsed.path == "/v1/cdef/runs":
             with db() as con:
                 rows = con.execute(
@@ -201,6 +208,15 @@ class Handler(BaseHTTPRequestHandler):
                 ).fetchall()
             return self.send_json(200, {"runs": [cdef_run_dict(r) for r in rows]})
         parts = parsed.path.strip("/").split("/")
+        if len(parts) == 5 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "schedule":
+            with db() as con:
+                row = con.execute("SELECT * FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()
+                if not row:
+                    return self.send_json(404, {"error": "cdef_run_not_found"})
+                saved = con.execute("SELECT schedule_json FROM cdef_schedules WHERE run_id=?", (parts[3],)).fetchone()
+            if not saved:
+                return self.send_json(404, {"error": "cdef_schedule_not_found"})
+            return self.send_json(200, json.loads(saved["schedule_json"]))
         if len(parts) == 4 and parts[:3] == ["v1", "cdef", "runs"]:
             with db() as con:
                 row = con.execute("SELECT * FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()
@@ -235,6 +251,40 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             return self.send_json(400, {"error": str(exc)})
         path = urlparse(self.path).path
+        parts = path.strip("/").split("/")
+        if path == "/v1/cdef/workers":
+            try:
+                with db() as con:
+                    worker = register_worker(con, body, now())
+            except WorkerRegistryError as exc:
+                return self.send_json(400, {"error": "invalid_worker_registration", "detail": str(exc)})
+            return self.send_json(201, worker)
+        if len(parts) == 5 and parts[:3] == ["v1", "cdef", "workers"] and parts[4] == "heartbeat":
+            timestamp = now()
+            with db() as con:
+                updated = heartbeat_worker(con, parts[3], timestamp)
+            if not updated:
+                return self.send_json(404, {"error": "active_worker_not_found"})
+            return self.send_json(200, {"worker_id": parts[3], "state": "active", "heartbeat_at": timestamp})
+        if len(parts) == 5 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "schedule":
+            with db() as con:
+                row = con.execute("SELECT * FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()
+                if not row:
+                    return self.send_json(404, {"error": "cdef_run_not_found"})
+                workers = list_workers(con, now())
+                request_record = json.loads(row["request_json"])
+                proposal = build_schedule({
+                    "run_id": row["run_id"],
+                    "topological_order": json.loads(row["topological_order"]),
+                    "request": request_record,
+                }, workers, now())
+                con.execute(
+                    "INSERT INTO cdef_schedules(run_id,schedule_json,created_at) VALUES(?,?,?) "
+                    "ON CONFLICT(run_id) DO UPDATE SET schedule_json=excluded.schedule_json,created_at=excluded.created_at",
+                    (parts[3], json.dumps(proposal, ensure_ascii=False, sort_keys=True), now()),
+                )
+                con.commit()
+            return self.send_json(200, proposal)
         if path == "/v1/cdef/runs":
             try:
                 validated = validate_execution_request(body)

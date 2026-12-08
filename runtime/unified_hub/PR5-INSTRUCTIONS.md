@@ -14,11 +14,11 @@ This change adds a CommonJS, standard-library-only reference runtime beside the 
 
 From the repository root:
 
-    node --test runtime/unified_hub/cdef-worker-runtime.test.cjs
+    node runtime/unified_hub/cdef-worker-runtime.test.cjs
 
 Or from runtime/unified_hub:
 
-    node --test cdef-worker-runtime.test.cjs
+    node cdef-worker-runtime.test.cjs
 
 The test runner prints the exact success line only after every assertion succeeds:
 

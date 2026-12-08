@@ -26,6 +26,8 @@ from openai_adapter import OpenAIAdapter, OpenAIAdapterError
 from contracts import ContractError, validate_execution_request
 from worker_registry import (WorkerRegistryError, ensure_worker_tables,
     register_worker, heartbeat_worker, list_workers, build_schedule)
+from cdef_lifecycle import (LifecycleError, ensure_lifecycle_tables, initialize_run,
+    authorize_task, claim_task, complete_task, verify_task, cancel_task, runtime_snapshot)
 
 DB_PATH = Path(os.environ.get("HF_HUB_DB", str(ROOT / "hub.sqlite3")))
 HOST = os.environ.get("HF_HUB_HOST", "127.0.0.1")
@@ -75,6 +77,7 @@ def db() -> sqlite3.Connection:
     );
     """)
     ensure_worker_tables(con)
+    ensure_lifecycle_tables(con)
     con.commit()
     return con
 

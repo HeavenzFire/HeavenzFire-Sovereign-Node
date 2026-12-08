@@ -30,7 +30,7 @@ class LifecycleTests(unittest.TestCase):
         self.con.executemany("INSERT INTO cdef_workers VALUES(?,?,?,?)", [
             ("worker-a", "ONLINE", 100, json.dumps([{"domain": "quantum", "operations": ["bell-ghz"]}])),
             ("worker-b", "ONLINE", 100, json.dumps([{"domain": "verification", "operations": ["verify"]}])),
-            ("worker-c", "ONLINE", 100, json.dumps([{"domain": "verification", "operations": ["verify"]}])),
+            ("worker-c", "ONLINE", 100, json.dumps([{"domain": "classical", "operations": ["analyze"]}])),
         ])
         ensure_guardian_tables(self.con)
         ensure_lifecycle_tables(self.con)

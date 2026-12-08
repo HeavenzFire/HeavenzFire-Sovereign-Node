@@ -12,6 +12,7 @@ import sqlite3
 from typing import Any
 
 from guardian import latest_decision
+from glyph_codec import glyph_record
 
 LEASE_SECONDS = 90
 MAX_ATTEMPTS = 3
@@ -528,6 +529,7 @@ def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
         "SELECT id,task_id,at,actor,event,details_json,previous_hash,event_hash "
         "FROM cdef_audit_events WHERE run_id=? ORDER BY id", (run_id,)
     ).fetchall()
+    current_states = {row["task_id"]: row["status"] for row in rows}
     audit_events = []
     for event_row in events:
         try:
@@ -536,7 +538,7 @@ def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
         except (TypeError, json.JSONDecodeError):
             details = None
             details_invalid = True
-        audit_events.append({
+        audit_record = {
             "id": event_row["id"], "task_id": event_row["task_id"],
             "at": event_row["at"], "actor": event_row["actor"],
             "event": event_row["event"], "details": details,
@@ -544,7 +546,12 @@ def runtime_snapshot(con: sqlite3.Connection, run_id: str) -> dict[str, Any]:
             "details_raw": event_row["details_json"] if details_invalid else None,
             "previous_hash": event_row["previous_hash"],
             "event_hash": event_row["event_hash"],
-        })
+        }
+        # Glyphs are a derived view. The persisted JSON and hash-chain inputs
+        # above remain unchanged; restoring a glyph returns the original JSON.
+        glyph_source = {**audit_record, "status": current_states.get(event_row["task_id"], "unknown")}
+        audit_record["glyph"] = glyph_record(glyph_source)
+        audit_events.append(audit_record)
     return {
         "run_id": run_id,
         "audit_chain_valid": verify_audit_chain(con, run_id),

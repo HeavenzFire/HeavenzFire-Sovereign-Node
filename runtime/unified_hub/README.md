@@ -144,6 +144,26 @@ audit anchoring, and security review are still required before side-effecting ex
 - POST /v1/tasks/{id}/resume — re-queue eligible interrupted tasks.
 - POST /v1/tasks/{id}/cancel — record an explicit cancel event.
 
+## Tampermonkey local browser bridge
+
+The optional userscript lives at
+`tampermonkey/heavenzfire-local-browser-bridge.user.js`.
+
+1. Install Tampermonkey in the browser and create a new userscript.
+2. Copy the repository userscript into the editor and save it.
+3. Start the Unified Hub on `127.0.0.1:8765`.
+4. On a page you control, highlight only the passage you intend to save.
+5. Open the Tampermonkey menu and choose **HeavenzFire: Capture highlighted text**.
+6. Confirm the preview. The bridge sends the selected text, page title, and page URL path to the local API.
+7. Inspect saved records with `GET /v1/browser/captures`.
+
+The bridge is opt-in and passive until a menu command is selected. It does not scrape whole pages, read form fields, monitor browsing, inject page scripts, click controls, or execute model output. It strips URL query strings and fragments before sending the source URL, limits selected text to 8,192 characters, and requires a confirmation dialog before each capture. It uses Tampermonkey's privileged `GM_xmlhttpRequest` to reach loopback without enabling permissive CORS on the Hub. Optional bearer tokens are stored in Tampermonkey's extension storage, not in page JavaScript or the repository.
+
+- POST /v1/browser/captures — store a user-confirmed selected-text capture with canonical SHA-256 digest.
+- GET /v1/browser/captures — list the latest 50 local captures.
+
+This is a browser-to-local-ledger bridge, not a remote browser-control or arbitrary execution agent. Captures are stored locally in SQLite and are not sent to a cloud service by this endpoint.
+
 ## Important limitations and security boundary
 
 - Do not expose this service to the public internet. The starter refuses non-loopback bind addresses.

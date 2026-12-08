@@ -175,8 +175,8 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertEqual(denied_dependency["error"], "dependencies_incomplete")
 
-        status, submitted = self.request("POST", "/v1/cdef/runs/http-run-001/tasks/prepare/complete", {
-            "worker_id": "worker-a", "lease_token": lease["lease_token"],
+        status, submitted = self.request("POST", "/v1/cdef/tasks/prepare/complete", {
+            "run_id": "http-run-001", "worker_id": "worker-a", "lease_token": lease["lease_token"],
             "idempotency_key": "prepare-once", "output": {"prepared": True},
             "outputHash": hashlib.sha256(b'{"prepared":true}').hexdigest(), "provenance": "analytical",
         })
@@ -237,6 +237,26 @@ class CdefHubRouteTests(unittest.TestCase):
                                           {"worker_id": "alias-worker"})
         self.assertEqual(status, 200)
         self.assertEqual(heartbeat["state"], "ONLINE")
+
+
+    def test_standalone_cancel_endpoint_requires_run_id_and_cancels_task(self):
+        worker = {"worker_id": "cancel-worker", "capabilities": [
+            {"domain": "quantum", "operations": ["bell-ghz"]}]}
+        self.assertEqual(self.request("POST", "/v1/cdef/workers/register", worker)[0], 201)
+        plan = request_payload()
+        plan["tasks"] = [plan["tasks"][0]]
+        plan["run_id"] = "cancel-run"
+        self.assertEqual(self.request("POST", "/v1/cdef/runs", plan)[0], 201)
+        self.assertEqual(self.request("POST", "/v1/cdef/runs/cancel-run/schedule", {})[0], 200)
+        status, missing = self.request("POST", "/v1/cdef/tasks/prepare/cancel",
+                                       {"actor": "guardian", "reason": "test"})
+        self.assertEqual(status, 400)
+        self.assertEqual(missing["error"], "run_id_required")
+        status, cancelled = self.request("POST", "/v1/cdef/tasks/prepare/cancel", {
+            "run_id": "cancel-run", "actor": "guardian", "reason": "test cancellation",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(cancelled["status"], "cancelled")
 
 
 if __name__ == "__main__":

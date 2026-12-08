@@ -82,6 +82,24 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(listing["workers"], [])
 
+    def test_tokenless_loopback_rejects_host_header_origin_rebinding(self):
+        payload = json.dumps({"worker_id": "rebind-worker", "capabilities": [
+            {"domain": "quantum", "operations": ["bell-ghz"]}]}).encode("utf-8")
+        req = Request(
+            self.base + "/v1/cdef/workers/register", data=payload, method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Origin": "http://attacker.example",
+                "Host": "attacker.example",
+            },
+        )
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(req, timeout=2)
+        self.assertEqual(denied.exception.code, 401)
+        status, listing = self.request("GET", "/v1/cdef/workers")
+        self.assertEqual(status, 200)
+        self.assertEqual(listing["workers"], [])
+
     def test_post_rejects_simple_text_plain_json_content_type(self):
         payload = json.dumps({"worker_id": "simple-post-worker", "capabilities": [
             {"domain": "quantum", "operations": ["bell-ghz"]}]}).encode("utf-8")

@@ -1,5 +1,6 @@
 """Lifecycle state-machine tests; no worker process is launched."""
 import hashlib
+import hashlib
 import json
 import sqlite3
 import unittest
@@ -10,6 +11,7 @@ from cdef_lifecycle import (
     LifecycleError, authorize_task, claim_task, complete_task, cancel_task,
     ensure_lifecycle_tables, initialize_run, runtime_snapshot, verify_task,
 )
+from guardian import ensure_guardian_tables, record_decision
 
 
 class LifecycleTests(unittest.TestCase):
@@ -51,8 +53,17 @@ class LifecycleTests(unittest.TestCase):
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def approve(self, task="prepare"):
+        task_record = next(item for item in self.request["tasks"] if item["task_id"] == task)
+        assigned = "worker-a" if task == "prepare" else "worker-b"
+        record_decision(self.con, "run-1", task_record, {"worker_id": assigned}, 100)
         return authorize_task(self.con, "run-1", task, "guardian-1",
                               "approved bounded test operation", 101)
+
+    @staticmethod
+    def output_hash(value):
+        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
 
     def claim(self, worker_id, timestamp, task="prepare"):
         self.con.execute("UPDATE cdef_workers SET heartbeat_at=? WHERE worker_id=?",

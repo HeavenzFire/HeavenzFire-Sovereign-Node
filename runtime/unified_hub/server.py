@@ -397,7 +397,7 @@ class Handler(BaseHTTPRequestHandler):
                             body.get("provenance"), now())
                     elif action == "verify":
                         result = verify_task(con, run_id, task_id, body.get("verifier_id"),
-                            body.get("decision"), body.get("evidence"), now())
+                            body.get("replay_input_hash"), body.get("replay_output"), now())
                     elif action == "cancel":
                         result = cancel_task(con, run_id, task_id, body.get("actor"),
                                              body.get("reason"), now())

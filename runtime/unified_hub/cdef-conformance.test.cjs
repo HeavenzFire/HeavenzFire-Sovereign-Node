@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {WorkerRegistry}=require('./cdef-worker-registry.cjs');
 const {Guardian}=require('./cdef-guardian.cjs');
+const {topoSort,SchedulerError}=require('./cdef-scheduler.cjs');
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'cdef-conformance-v1.json'),'utf8'));
 const clock=()=>fixture.clock.registered_at;
 const registry=new WorkerRegistry({clock});
@@ -22,6 +23,14 @@ for(const test of fixture.liveness){
   const counts=local.sweep(fixture.clock.registered_at+test.age_seconds);
   const actual=counts.OFFLINE===1?'OFFLINE':counts.SUSPECT===1?'SUSPECT':'ONLINE';
   assert.equal(actual,test.expected,'liveness age '+test.age_seconds);
+  checks++;
+}
+for(const test of fixture.dag_cases){
+  if(test.expected_error){
+    assert.throws(()=>topoSort(test.tasks),error=>error.code===test.expected_error,'DAG error '+test.name);
+  } else {
+    assert.deepEqual(topoSort(test.tasks),test.expected_order,'DAG order '+test.name);
+  }
   checks++;
 }
 const guardian=new Guardian({clock});

@@ -6,7 +6,7 @@ import unittest
 
 from cdef_lifecycle import (
     LifecycleError, authorize_task, claim_task, complete_task, cancel_task,
-    ensure_lifecycle_tables, initialize_run, runtime_snapshot, verify_task, verify_audit_chain,
+    ensure_lifecycle_tables, initialize_run, runtime_snapshot, verify_task, verify_audit_chain, audit_head,
 )
 from guardian import ensure_guardian_tables, record_decision
 
@@ -233,6 +233,10 @@ class LifecycleTests(unittest.TestCase):
         for previous, current in zip(events, events[1:]):
             self.assertEqual(current["previous_hash"], previous["event_hash"])
         self.assertTrue(verify_audit_chain(self.con, "run-1"))
+        trusted_head = audit_head(self.con, "run-1")
+        self.con.execute("DELETE FROM cdef_audit_events WHERE id=(SELECT MAX(id) FROM cdef_audit_events WHERE run_id='run-1')")
+        self.assertTrue(verify_audit_chain(self.con, "run-1"))
+        self.assertFalse(verify_audit_chain(self.con, "run-1", expected_head=trusted_head))
         self.con.execute("UPDATE cdef_audit_events SET details_json='{}' WHERE id=1")
         self.assertFalse(verify_audit_chain(self.con, "run-1"))
 

@@ -29,7 +29,8 @@ from contracts import ContractError, validate_execution_request
 from worker_registry import (WorkerRegistryError, ensure_worker_tables,
     register_worker, heartbeat_worker, list_workers, build_schedule, sweep_workers)
 from cdef_lifecycle import (LifecycleError, ensure_lifecycle_tables, initialize_run,
-    authorize_task, claim_task, complete_task, verify_task, cancel_task, runtime_snapshot)
+    authorize_task, claim_task, complete_task, verify_task, cancel_task, runtime_snapshot,
+    glyph_records)
 from guardian import ensure_guardian_tables, record_decision
 
 DB_PATH = Path(os.environ.get("HF_HUB_DB", str(ROOT / "hub.sqlite3")))
@@ -247,6 +248,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not exists:
                     return self.send_json(404, {"error": "cdef_run_not_found"})
                 return self.send_json(200, runtime_snapshot(con, parts[3]))
+        if len(parts) == 5 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "glyphs":
+            with db() as con:
+                exists = con.execute("SELECT 1 FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()
+                if not exists:
+                    return self.send_json(404, {"error": "cdef_run_not_found"})
+                records = glyph_records(con, parts[3])
+                return self.send_json(200, {
+                    "run_id": parts[3],
+                    "format": "HFG-1",
+                    "storage_mode": "dual_json_and_glyph",
+                    "records": records,
+                    "record_count": len(records),
+                    "all_integrity_verified": all(item["integrity_verified"] for item in records),
+                })
         if len(parts) == 5 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "schedule":
             with db() as con:
                 row = con.execute("SELECT * FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()

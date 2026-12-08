@@ -28,6 +28,7 @@ from worker_registry import (WorkerRegistryError, ensure_worker_tables,
     register_worker, heartbeat_worker, list_workers, build_schedule)
 from cdef_lifecycle import (LifecycleError, ensure_lifecycle_tables, initialize_run,
     authorize_task, claim_task, complete_task, verify_task, cancel_task, runtime_snapshot)
+from guardian import ensure_guardian_tables, record_decision
 
 DB_PATH = Path(os.environ.get("HF_HUB_DB", str(ROOT / "hub.sqlite3")))
 HOST = os.environ.get("HF_HUB_HOST", "127.0.0.1")
@@ -78,6 +79,7 @@ def db() -> sqlite3.Connection:
     """)
     ensure_worker_tables(con)
     ensure_lifecycle_tables(con)
+    ensure_guardian_tables(con)
     con.commit()
     return con
 
@@ -261,20 +263,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": str(exc)})
         path = urlparse(self.path).path
         parts = path.strip("/").split("/")
-        if path == "/v1/cdef/workers":
+        if path in ("/v1/cdef/workers", "/v1/cdef/workers/register"):
             try:
                 with db() as con:
                     worker = register_worker(con, body, now())
             except WorkerRegistryError as exc:
-                return self.send_json(400, {"error": "invalid_worker_registration", "detail": str(exc)})
+                return self.send_json(400, {"error": "INVALID_WORKER", "detail": str(exc)})
             return self.send_json(201, worker)
+        if path == "/v1/cdef/workers/heartbeat":
+            worker_id = body.get("worker_id")
+            if not isinstance(worker_id, str) or not worker_id:
+                return self.send_json(400, {"error": "INVALID_WORKER"})
+            timestamp = now()
+            with db() as con:
+                updated = heartbeat_worker(con, worker_id, timestamp)
+            if not updated:
+                return self.send_json(404, {"error": "UNKNOWN_WORKER"})
+            return self.send_json(200, {"worker_id": worker_id, "state": "ONLINE", "heartbeat_at": timestamp})
         if len(parts) == 5 and parts[:3] == ["v1", "cdef", "workers"] and parts[4] == "heartbeat":
             timestamp = now()
             with db() as con:
                 updated = heartbeat_worker(con, parts[3], timestamp)
             if not updated:
-                return self.send_json(404, {"error": "active_worker_not_found"})
-            return self.send_json(200, {"worker_id": parts[3], "state": "active", "heartbeat_at": timestamp})
+                return self.send_json(404, {"error": "UNKNOWN_WORKER"})
+            return self.send_json(200, {"worker_id": parts[3], "state": "ONLINE", "heartbeat_at": timestamp})
         if len(parts) == 5 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "schedule":
             with db() as con:
                 row = con.execute("SELECT * FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()
@@ -287,6 +299,28 @@ class Handler(BaseHTTPRequestHandler):
                     "topological_order": json.loads(row["topological_order"]),
                     "request": request_record,
                 }, workers, now())
+                worker_by_id = {worker["worker_id"]: worker for worker in workers}
+                task_by_id = {task["task_id"]: task for task in request_record["tasks"]}
+                states = {}
+                for assignment in proposal["assignments"]:
+                    task = task_by_id[assignment["task_id"]]
+                    worker = worker_by_id.get(assignment.get("worker_id"))
+                    decision = record_decision(con, parts[3], task, worker, now())
+                    if not decision["allowed"]:
+                        assignment["state"] = "BLOCKED"
+                        assignment["reason"] = decision["reason"]
+                    elif any(states.get(dep) in ("BLOCKED", "CANCELLED") for dep in task["dependencies"]):
+                        assignment["state"] = "BLOCKED"
+                        assignment["reason"] = "UPSTREAM_BLOCKED"
+                    elif task["dependencies"]:
+                        assignment["state"] = "PENDING"
+                    else:
+                        assignment["state"] = "READY"
+                    states[task["task_id"]] = assignment["state"]
+                proposal["blocked_count"] = sum(a["state"] == "BLOCKED" for a in proposal["assignments"])
+                proposal["status"] = "blocked" if proposal["blocked_count"] else (
+                    "pending" if any(a["state"] == "PENDING" for a in proposal["assignments"]) else "ready"
+                )
                 con.execute(
                     "INSERT INTO cdef_schedules(run_id,schedule_json,created_at) VALUES(?,?,?) "
                     "ON CONFLICT(run_id) DO UPDATE SET schedule_json=excluded.schedule_json,created_at=excluded.created_at",
@@ -295,6 +329,24 @@ class Handler(BaseHTTPRequestHandler):
                 con.commit()
                 initialize_run(con, parts[3], proposal, now())
             return self.send_json(200, proposal)
+        if len(parts) == 5 and parts[:3] == ["v1", "cdef", "tasks"]:
+            task_id, action = parts[3], parts[4]
+            run_id = body.get("run_id")
+            if not isinstance(run_id, str) or not run_id:
+                return self.send_json(400, {"error": "run_id_required"})
+            try:
+                with db() as con:
+                    if action == "complete":
+                        result = complete_task(con, run_id, task_id, body.get("worker_id"),
+                            body.get("lease_token"), body.get("idempotency_key"), body.get("output"),
+                            body.get("outputHash", body.get("output_hash")), body.get("provenance"), now())
+                    elif action == "cancel":
+                        result = cancel_task(con, run_id, task_id, body.get("actor"), body.get("reason"), now())
+                    else:
+                        return self.send_json(404, {"error": "unknown_lifecycle_action"})
+            except LifecycleError as exc:
+                return self.send_json(exc.status, {"error": exc.code, "detail": str(exc)})
+            return self.send_json(200, result)
         if len(parts) == 7 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "tasks":
             run_id, task_id, action = parts[3], parts[5], parts[6]
             try:
@@ -307,7 +359,8 @@ class Handler(BaseHTTPRequestHandler):
                     elif action == "complete":
                         result = complete_task(con, run_id, task_id, body.get("worker_id"),
                             body.get("lease_token"), body.get("idempotency_key"),
-                            body.get("output"), now())
+                            body.get("output"), body.get("outputHash", body.get("output_hash")),
+                            body.get("provenance"), now())
                     elif action == "verify":
                         result = verify_task(con, run_id, task_id, body.get("verifier_id"),
                             body.get("decision"), body.get("evidence"), now())

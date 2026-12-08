@@ -53,6 +53,24 @@ class WorkerRegistryTests(unittest.TestCase):
         self.assertTrue(heartbeat_worker(self.con, "worker-a", 282))
         self.assertEqual(list_workers(self.con, 282)[0]["state"], "ONLINE")
 
+    def test_recovery_heartbeat_sweeps_offline_assignments_before_online(self):
+        register_worker(self.con, self.worker(), 100)
+        self.con.execute("""CREATE TABLE cdef_task_runtime(
+            run_id TEXT, task_id TEXT, status TEXT, assigned_worker TEXT,
+            worker_id TEXT, lease_hash TEXT, lease_expires INTEGER,
+            approval_actor TEXT, approval_reason TEXT, approval_worker TEXT,
+            updated_at INTEGER)""")
+        self.con.execute("""INSERT INTO cdef_task_runtime VALUES(
+            'run-1','approved-task','approved','worker-a',NULL,NULL,NULL,
+            'guardian','approved','worker-a',100)""")
+        self.assertTrue(heartbeat_worker(self.con, "worker-a", 281))
+        worker = list_workers(self.con, 281)[0]
+        task = self.con.execute("SELECT * FROM cdef_task_runtime").fetchone()
+        self.assertEqual(worker["state"], "ONLINE")
+        self.assertEqual(task["status"], "awaiting_guardian")
+        self.assertIsNone(task["assigned_worker"])
+        self.assertIsNone(task["approval_worker"])
+
     def test_offline_worker_releases_unstarted_assignments(self):
         register_worker(self.con, self.worker(), 100)
         self.con.execute("""CREATE TABLE cdef_task_runtime(

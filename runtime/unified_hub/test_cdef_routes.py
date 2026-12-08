@@ -654,3 +654,47 @@ if __name__ == "__main__":
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_browser_capture_promotes_to_inert_cdef_inference_plan(self):
+        status, capture = self.request("POST", "/v1/browser/captures", {
+            "title": "Research article",
+            "url": "https://example.org/article?session=private",
+            "selected_text": "A user-selected passage for local analysis.",
+        })
+        self.assertEqual(status, 201)
+        self.assertEqual(capture["source_url"], "https://example.org")
+
+        status, created = self.request(
+            "POST", "/v1/browser/captures/" + capture["capture_id"] + "/cdef",
+            {
+                "run_id": "browser-capture-plan-001",
+                "objective": "Analyze a user-selected passage",
+                "provider": "ollama",
+                "model": "qwen2.5:0.5b",
+                "question": "Summarize the key claims and uncertainties.",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(created["status"], "validated")
+        self.assertEqual(created["capture_id"], capture["capture_id"])
+        self.assertFalse(created["execution_enabled"])
+        self.assertIn("no worker was scheduled or dispatched", created["message"])
+
+        with server.db() as con:
+            row = con.execute(
+                "SELECT request_json,status FROM cdef_runs WHERE run_id=?",
+                ("browser-capture-plan-001",),
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["status"], "validated")
+        plan = json.loads(row["request_json"])
+        task = plan["tasks"][0]
+        self.assertEqual(task["domain"], "inference")
+        self.assertEqual(task["operation"], "inference.chat")
+        self.assertEqual(task["inputs"]["provider"], "ollama")
+        self.assertEqual(task["inputs"]["model"], "qwen2.5:0.5b")
+        self.assertEqual(task["inputs"]["capture_id"], capture["capture_id"])
+        self.assertEqual(task["inputs"]["capture_sha256"], capture["content_sha256"])
+        self.assertIn("A user-selected passage for local analysis.", task["inputs"]["messages"][1]["content"])
+        self.assertFalse(task.get("exec_as_command", False))
+

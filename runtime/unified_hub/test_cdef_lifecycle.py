@@ -6,7 +6,7 @@ import unittest
 
 from cdef_lifecycle import (
     LifecycleError, authorize_task, claim_task, complete_task, cancel_task,
-    ensure_lifecycle_tables, initialize_run, runtime_snapshot, verify_task,
+    ensure_lifecycle_tables, initialize_run, runtime_snapshot, verify_task, verify_audit_chain,
 )
 from guardian import ensure_guardian_tables, record_decision
 
@@ -131,6 +131,9 @@ class LifecycleTests(unittest.TestCase):
         self.assertGreaterEqual(len(events), 3)
         for previous, current in zip(events, events[1:]):
             self.assertEqual(current["previous_hash"], previous["event_hash"])
+        self.assertTrue(verify_audit_chain(self.con, "run-1"))
+        self.con.execute("UPDATE cdef_audit_events SET details_json='{}' WHERE id=1")
+        self.assertFalse(verify_audit_chain(self.con, "run-1"))
 
 
     def test_completion_requires_matching_sha256_and_allowed_provenance(self):

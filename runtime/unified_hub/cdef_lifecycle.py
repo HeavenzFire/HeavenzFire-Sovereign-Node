@@ -123,28 +123,33 @@ def authorize_task(con: sqlite3.Connection, run_id: str, task_id: str,
         raise LifecycleError("invalid_guardian_actor", "actor is required (max 128 chars)", 400)
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
         raise LifecycleError("invalid_guardian_reason", "reason is required (max 1000 chars)", 400)
-    row = _runtime(con, run_id, task_id)
-    decision = latest_decision(con, run_id, task_id)
-    if (not decision or not decision["allowed"]
-            or decision.get("worker_id") != row["assigned_worker"]):
-        reason_code = decision["reason"] if decision else "GUARDIAN_DECISION_MISSING"
-        if decision and decision.get("worker_id") != row["assigned_worker"]:
-            reason_code = "GUARDIAN_WORKER_BINDING_MISMATCH"
-        raise LifecycleError("guardian_denied", reason_code, 403)
-    if row["status"] not in ("awaiting_guardian", "pending", "approved"):
-        raise LifecycleError("task_not_approvable", f"Task state is {row['status']}")
-    if not row["assigned_worker"]:
-        raise LifecycleError("worker_assignment_missing", "Task has no capable worker assignment")
-    con.execute(
-        """UPDATE cdef_task_runtime SET status='approved',approval_actor=?,
-           approval_reason=?,approval_worker=?,updated_at=? WHERE run_id=? AND task_id=?""",
-        (actor.strip(), reason.strip(), row["assigned_worker"], timestamp, run_id, task_id),
-    )
-    audit(con, run_id, task_id, timestamp, actor.strip(), "guardian_approved",
-          {"reason": reason.strip()})
-    con.commit()
-    return {"run_id": run_id, "task_id": task_id, "status": "approved",
-            "approval_actor": actor.strip()}
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        row = _runtime(con, run_id, task_id)
+        decision = latest_decision(con, run_id, task_id)
+        if (not decision or not decision["allowed"]
+                or decision.get("worker_id") != row["assigned_worker"]):
+            reason_code = decision["reason"] if decision else "GUARDIAN_DECISION_MISSING"
+            if decision and decision.get("worker_id") != row["assigned_worker"]:
+                reason_code = "GUARDIAN_WORKER_BINDING_MISMATCH"
+            raise LifecycleError("guardian_denied", reason_code, 403)
+        if row["status"] not in ("awaiting_guardian", "pending", "approved"):
+            raise LifecycleError("task_not_approvable", f"Task state is {row['status']}")
+        if not row["assigned_worker"]:
+            raise LifecycleError("worker_assignment_missing", "Task has no capable worker assignment")
+        con.execute(
+            """UPDATE cdef_task_runtime SET status='approved',approval_actor=?,
+               approval_reason=?,approval_worker=?,updated_at=? WHERE run_id=? AND task_id=?""",
+            (actor.strip(), reason.strip(), row["assigned_worker"], timestamp, run_id, task_id),
+        )
+        audit(con, run_id, task_id, timestamp, actor.strip(), "guardian_approved",
+              {"reason": reason.strip(), "worker_id": row["assigned_worker"]})
+        con.commit()
+        return {"run_id": run_id, "task_id": task_id, "status": "approved",
+                "approval_actor": actor.strip(), "approval_worker": row["assigned_worker"]}
+    except Exception:
+        con.rollback()
+        raise
 
 
 def _expire_lease(con: sqlite3.Connection, row: sqlite3.Row,
@@ -372,53 +377,70 @@ def verify_task(con: sqlite3.Connection, run_id: str, task_id: str,
     encoded = _canonical(evidence)
     if len(encoded.encode("utf-8")) > 16384:
         raise LifecycleError("evidence_too_large", "evidence exceeds 16384 bytes", 413)
-    row = _runtime(con, run_id, task_id)
-    if row["status"] != "awaiting_verification":
-        raise LifecycleError("task_not_verifiable", f"Task state is {row['status']}")
-    if verifier_id.strip() == row["worker_id"]:
-        raise LifecycleError("independent_verifier_required", "Verifier must differ from executing worker", 403)
-    verifier = con.execute(
-        "SELECT state,heartbeat_at,capabilities_json FROM cdef_workers WHERE worker_id=?",
-        (verifier_id.strip(),),
-    ).fetchone()
-    if not verifier or verifier["state"] != "ONLINE" or timestamp - verifier["heartbeat_at"] > 90:
-        raise LifecycleError("verifier_not_live", "Verifier must be registered with a fresh heartbeat", 403)
-    verifier_caps = json.loads(verifier["capabilities_json"])
-    if not any(cap.get("domain") == "verification" and "verify" in cap.get("operations", [])
-               for cap in verifier_caps):
-        raise LifecycleError("verifier_capability_required",
-                             "Verifier must advertise verification.verify capability", 403)
-    final_state = "completed" if decision == "pass" else "failed"
-    con.execute(
-        """UPDATE cdef_task_runtime SET status=?,verified_by=?,verification_json=?,
-           updated_at=? WHERE run_id=? AND task_id=?""",
-        (final_state, verifier_id.strip(), encoded, timestamp, run_id, task_id),
-    )
-    audit(con, run_id, task_id, timestamp, verifier_id.strip(), "independent_verification",
-          {"decision": decision, "output_hash": row["output_hash"], "evidence": evidence})
-    cascade_terminal_dependencies(con, run_id, timestamp)
-    con.commit()
-    return {"run_id": run_id, "task_id": task_id, "status": final_state,
-            "verified_by": verifier_id.strip(), "output_hash": row["output_hash"]}
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        row = _runtime(con, run_id, task_id)
+        if row["status"] != "awaiting_verification":
+            raise LifecycleError("task_not_verifiable", f"Task state is {row['status']}")
+        if verifier_id.strip() == row["worker_id"]:
+            raise LifecycleError("independent_verifier_required", "Verifier must differ from executing worker", 403)
+        verifier = con.execute(
+            "SELECT state,heartbeat_at,capabilities_json FROM cdef_workers WHERE worker_id=?",
+            (verifier_id.strip(),),
+        ).fetchone()
+        if not verifier or verifier["state"] != "ONLINE" or timestamp - verifier["heartbeat_at"] > 90:
+            raise LifecycleError("verifier_not_live", "Verifier must be registered with a fresh heartbeat", 403)
+        verifier_caps = json.loads(verifier["capabilities_json"])
+        if not any(cap.get("domain") == "verification" and "verify" in cap.get("operations", [])
+                   for cap in verifier_caps):
+            raise LifecycleError("verifier_capability_required",
+                                 "Verifier must advertise verification.verify capability", 403)
+        final_state = "completed" if decision == "pass" else "failed"
+        changed = con.execute(
+            """UPDATE cdef_task_runtime SET status=?,verified_by=?,verification_json=?,
+               updated_at=? WHERE run_id=? AND task_id=? AND status='awaiting_verification'""",
+            (final_state, verifier_id.strip(), encoded, timestamp, run_id, task_id),
+        )
+        if changed.rowcount != 1:
+            raise LifecycleError("verification_race", "Task state changed during verification")
+        audit(con, run_id, task_id, timestamp, verifier_id.strip(), "independent_verification",
+              {"decision": decision, "output_hash": row["output_hash"], "evidence": evidence})
+        if decision == "fail":
+            cascade_terminal_dependencies(con, run_id, timestamp)
+        con.commit()
+        return {"run_id": run_id, "task_id": task_id, "status": final_state,
+                "verified_by": verifier_id.strip(), "output_hash": row["output_hash"]}
+    except Exception:
+        con.rollback()
+        raise
 
 
 def cancel_task(con: sqlite3.Connection, run_id: str, task_id: str,
                 actor: str, reason: str, timestamp: int) -> dict[str, Any]:
-    row = _runtime(con, run_id, task_id)
-    if row["status"] in ("completed", "failed", "cancelled", "blocked", "unschedulable"):
-        raise LifecycleError("task_terminal", f"Task state is {row['status']}")
     if not isinstance(actor, str) or not actor.strip() or not isinstance(reason, str) or not reason.strip():
         raise LifecycleError("cancellation_reason_required", "actor and reason are required", 400)
-    con.execute(
-        """UPDATE cdef_task_runtime SET status='cancelled',lease_hash=NULL,
-           lease_expires=NULL,updated_at=? WHERE run_id=? AND task_id=?""",
-        (timestamp, run_id, task_id),
-    )
-    audit(con, run_id, task_id, timestamp, actor.strip(), "task_cancelled",
-          {"reason": reason.strip()[:1000]})
-    cascade_terminal_dependencies(con, run_id, timestamp)
-    con.commit()
-    return {"run_id": run_id, "task_id": task_id, "status": "cancelled"}
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        row = _runtime(con, run_id, task_id)
+        if row["status"] in ("completed", "failed", "cancelled", "blocked", "unschedulable"):
+            raise LifecycleError("task_terminal", f"Task state is {row['status']}")
+        changed = con.execute(
+            """UPDATE cdef_task_runtime SET status='cancelled',lease_hash=NULL,
+               lease_expires=NULL,approval_actor=NULL,approval_reason=NULL,
+               approval_worker=NULL,updated_at=?
+               WHERE run_id=? AND task_id=? AND status=?""",
+            (timestamp, run_id, task_id, row["status"]),
+        )
+        if changed.rowcount != 1:
+            raise LifecycleError("cancellation_race", "Task state changed before cancellation")
+        audit(con, run_id, task_id, timestamp, actor.strip(), "task_cancelled",
+              {"reason": reason.strip()[:1000]})
+        cascade_terminal_dependencies(con, run_id, timestamp)
+        con.commit()
+        return {"run_id": run_id, "task_id": task_id, "status": "cancelled"}
+    except Exception:
+        con.rollback()
+        raise
 
 
 def verify_audit_chain(con: sqlite3.Connection, run_id: str) -> bool:

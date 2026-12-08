@@ -224,8 +224,9 @@ def complete_task(con: sqlite3.Connection, run_id: str, task_id: str,
     row = _runtime(con, run_id, task_id)
     if row["status"] == "awaiting_verification" and row["idempotency_key"] == idempotency_key:
         replay_digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-        if not secrets.compare_digest(row["output_hash"] or "", replay_digest):
-            raise LifecycleError("idempotency_conflict", "Idempotency key was already used with different output", 409)
+        if (not secrets.compare_digest(row["output_hash"] or "", replay_digest)
+                or row["provenance"] != provenance):
+            raise LifecycleError("idempotency_conflict", "Idempotency key was already used with different output or provenance", 409)
         return {"run_id": run_id, "task_id": task_id, "status": row["status"],
                 "output_hash": row["output_hash"], "idempotent_replay": True}
     if row["status"] != "leased":

@@ -108,10 +108,11 @@ class LifecycleTests(unittest.TestCase):
                                lease["lease_token"], "attempt-1", {"answer": 42},
                                self.output_hash({"answer": 42}), "analytical", 104)
         self.assertTrue(replay["idempotent_replay"])
-        with self.assertRaisesRegex(LifecycleError, "idempotency_conflict"):
+        with self.assertRaises(LifecycleError) as idempotency_conflict:
             complete_task(self.con, "run-1", "prepare", "worker-a",
                           lease["lease_token"], "attempt-1", {"answer": 43},
                           self.output_hash({"answer": 43}), "analytical", 104)
+        self.assertEqual(idempotency_conflict.exception.code, "idempotency_conflict")
         with self.assertRaisesRegex(LifecycleError, "differ from executing worker"):
             verify_task(self.con, "run-1", "prepare", "worker-a", "pass", {"check": "self"}, 105)
         with self.assertRaisesRegex(LifecycleError, "verification.verify"):

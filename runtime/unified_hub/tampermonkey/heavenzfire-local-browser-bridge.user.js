@@ -70,7 +70,7 @@
     });
   }
 
-  function captureSelection() {
+  function captureSelection(promoteToTask = false) {
     const selection = String(window.getSelection ? window.getSelection() : '').trim();
     if (!selection) {
       window.alert('Highlight the passage you want to capture, then use this menu command.');
@@ -99,12 +99,33 @@
         return window.alert('Capture rejected (HTTP ' + response.status + '): ' +
           (payload.error || 'unknown_error'));
       }
-      window.alert('Captured locally. SHA-256: ' + payload.content_sha256 +
-        '\nNo browser action or worker execution was performed.');
+      if (!promoteToTask) {
+        window.alert('Captured locally. SHA-256: ' + payload.content_sha256 +
+          '\nNo browser action or worker execution was performed.');
+        return;
+      }
+      if (!window.confirm('Create an inert local task draft from this saved passage?\\n' +
+          'The passage will be marked untrusted and will not be executed.')) {
+        window.alert('Capture saved. No task draft was created.');
+        return;
+      }
+      request('POST', '/v1/browser/captures/' + encodeURIComponent(payload.capture_id) + '/task',
+        {}, (taskError, taskResponse) => {
+          if (taskError) return window.alert('Capture saved, but task promotion failed: ' + taskError.message);
+          let taskPayload = {};
+          try { taskPayload = JSON.parse(taskResponse.responseText); } catch (_) {}
+          if (![200, 201].includes(taskResponse.status)) {
+            return window.alert('Capture saved, but task promotion was rejected (HTTP ' +
+              taskResponse.status + ').');
+          }
+          window.alert('Local task draft created: ' + taskPayload.task.id +
+            '\\nStatus: queued\\nApproval required: yes\\nExecution enabled: no');
+        });
     });
   }
 
-  GM_registerMenuCommand('HeavenzFire: Capture highlighted text', captureSelection);
+  GM_registerMenuCommand('HeavenzFire: Capture highlighted text', () => captureSelection(false));
+  GM_registerMenuCommand('HeavenzFire: Capture as draft task', () => captureSelection(true));
   GM_registerMenuCommand('HeavenzFire: Check local Hub', checkHub);
   GM_registerMenuCommand('HeavenzFire: Configure local Hub token', configureToken);
 })();

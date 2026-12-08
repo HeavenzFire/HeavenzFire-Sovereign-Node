@@ -129,6 +129,33 @@ class CdefHubRouteTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(saved, schedule)
 
+    def test_heartbeat_recovery_sweeps_offline_worker_before_restoring_online(self):
+        worker = {"worker_id": "returning-worker", "capabilities": [
+            {"domain": "quantum", "operations": ["bell-ghz"]}], "max_concurrency": 1}
+        with patch.object(server, "now", return_value=100):
+            self.assertEqual(self.request("POST", "/v1/cdef/workers/register", worker)[0], 201)
+            self.assertEqual(self.request("POST", "/v1/cdef/runs", request_payload())[0], 201)
+            self.assertEqual(self.request("POST", "/v1/cdef/runs/http-run-001/schedule", {})[0], 200)
+            self.assertEqual(self.request("POST",
+                "/v1/cdef/runs/http-run-001/tasks/prepare/authorize",
+                {"actor": "guardian", "reason": "initial approval"})[0], 200)
+        with patch.object(server, "now", return_value=281):
+            status, heartbeat = self.request("POST", "/v1/cdef/workers/heartbeat",
+                                               {"worker_id": "returning-worker"})
+            self.assertEqual(status, 200)
+            self.assertEqual(heartbeat["state"], "ONLINE")
+        status, snapshot = self.request("GET", "/v1/cdef/runs/http-run-001/runtime")
+        self.assertEqual(status, 200)
+        task = next(item for item in snapshot["tasks"] if item["task_id"] == "prepare")
+        self.assertEqual(task["status"], "awaiting_guardian")
+        self.assertIsNone(task["assigned_worker"])
+        self.assertIsNone(task["approval_actor"])
+        status, denied = self.request("POST",
+            "/v1/cdef/runs/http-run-001/tasks/prepare/claim",
+            {"worker_id": "returning-worker"})
+        self.assertEqual(status, 409)
+        self.assertEqual(denied["error"], "task_not_claimable")
+
     def test_worker_heartbeat_and_listing(self):
         worker = {
             "worker_id": "heartbeat-worker",

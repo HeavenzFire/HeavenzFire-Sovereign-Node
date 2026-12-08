@@ -160,14 +160,16 @@ The optional userscript lives at
 2. Copy the repository userscript into the editor and save it.
 3. Start the Unified Hub on `127.0.0.1:8765`.
 4. On a page you control, highlight only the passage you intend to save.
-5. Open the Tampermonkey menu and choose **HeavenzFire: Capture highlighted text**.
+5. Open the Tampermonkey menu and choose **HeavenzFire: Capture highlighted text** or **HeavenzFire: Capture as draft task**.
 6. Confirm the preview. The bridge sends the selected text, page title, and page URL path to the local API.
-7. Inspect saved records with `GET /v1/browser/captures`.
+7. For the draft-task command, confirm a second time to create an inert, approval-required task in the local ledger. The captured passage is explicitly labelled untrusted source material.
+8. Inspect saved records with `GET /v1/browser/captures` and task drafts with `GET /v1/tasks`.
 
-The bridge is opt-in and passive until a menu command is selected. It does not scrape whole pages, read form fields, monitor browsing, inject page scripts, click controls, or execute model output. It strips URL query strings and fragments before sending the source URL, limits selected text to 8,192 characters, and requires a confirmation dialog before each capture. It uses Tampermonkey's privileged `GM_xmlhttpRequest` to reach loopback without enabling permissive CORS on the Hub. Optional bearer tokens are stored in Tampermonkey's extension storage, not in page JavaScript or the repository.
+The bridge is opt-in and passive until a menu command is selected. It does not scrape whole pages, read form fields, monitor browsing, inject page scripts, click controls, or execute model output. A separate confirmation is required to promote a capture into a local task draft; repeat promotions return the same task. It strips URL query strings and fragments before sending the source URL, limits selected text to 8,192 characters, and requires a confirmation dialog before each capture. It uses Tampermonkey's privileged `GM_xmlhttpRequest` to reach loopback without enabling permissive CORS on the Hub. Optional bearer tokens are stored in Tampermonkey's extension storage, not in page JavaScript or the repository.
 
-- POST /v1/browser/captures — store a user-confirmed selected-text capture with canonical SHA-256 digest.
+- POST /v1/browser/captures — store a user-confirmed selected-text capture with canonical SHA-256 digest; URL query strings and fragments are stripped at the API boundary.
 - GET /v1/browser/captures — list the latest 50 local captures.
+- POST /v1/browser/captures/{capture_id}/task — idempotently promote a saved capture to a queued, approval-required local task draft. The draft is inert; no worker runs.
 
 This is a browser-to-local-ledger bridge, not a remote browser-control or arbitrary execution agent. Captures are stored locally in SQLite and are not sent to a cloud service by this endpoint.
 

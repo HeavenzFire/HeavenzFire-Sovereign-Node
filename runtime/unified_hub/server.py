@@ -211,6 +211,12 @@ class Handler(BaseHTTPRequestHandler):
                 ).fetchall()
             return self.send_json(200, {"runs": [cdef_run_dict(r) for r in rows]})
         parts = parsed.path.strip("/").split("/")
+        if len(parts) == 5 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "runtime":
+            with db() as con:
+                exists = con.execute("SELECT 1 FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()
+                if not exists:
+                    return self.send_json(404, {"error": "cdef_run_not_found"})
+                return self.send_json(200, runtime_snapshot(con, parts[3]))
         if len(parts) == 5 and parts[:3] == ["v1", "cdef", "runs"] and parts[4] == "schedule":
             with db() as con:
                 row = con.execute("SELECT * FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()

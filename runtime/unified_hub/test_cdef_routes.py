@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import server
 import inference_router
+from verification_service import task_input_fingerprint
 
 
 def request_payload():
@@ -455,6 +456,60 @@ class CdefHubRouteTests(unittest.TestCase):
         })
         self.assertEqual(status, 400)
 
+
+    def test_cdef_completion_requires_independent_replay_hash_match(self):
+        primary = {
+            "worker_id": "a-primary",
+            "capabilities": [{"domain": "quantum", "operations": ["bell-ghz"]}],
+            "max_concurrency": 1,
+        }
+        verifier = {
+            "worker_id": "b-verifier",
+            "capabilities": [
+                {"domain": "verification", "operations": ["verify"]},
+                {"domain": "quantum", "operations": ["bell-ghz"]},
+            ],
+            "max_concurrency": 1,
+        }
+        self.assertEqual(self.request("POST", "/v1/cdef/workers/register", primary)[0], 201)
+        self.assertEqual(self.request("POST", "/v1/cdef/workers/register", verifier)[0], 201)
+        plan = request_payload()
+        plan["run_id"] = "replay-route-run"
+        plan["tasks"] = [plan["tasks"][0]]
+        self.assertEqual(self.request("POST", "/v1/cdef/runs", plan)[0], 201)
+        status, schedule = self.request("POST", "/v1/cdef/runs/replay-route-run/schedule", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(schedule["assignments"][0]["worker_id"], "a-primary")
+
+        path = "/v1/cdef/runs/replay-route-run/tasks/prepare"
+        status, approved = self.request("POST", path + "/authorize", {
+            "actor": "test-guardian", "reason": "bounded deterministic test",
+        })
+        self.assertEqual(status, 200)
+        status, lease = self.request("POST", path + "/claim", {"worker_id": "a-primary"})
+        self.assertEqual(status, 200)
+        output = {"answer": 42, "state": "replayed"}
+        canonical = json.dumps(output, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False).encode("utf-8")
+        digest = hashlib.sha256(canonical).hexdigest()
+        status, submitted = self.request("POST", path + "/complete", {
+            "worker_id": "a-primary", "lease_token": lease["lease_token"],
+            "idempotency_key": "route-replay-1", "output": output,
+            "outputHash": digest, "provenance": "analytical",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(submitted["status"], "awaiting_verification")
+
+        status, checked = self.request("POST", path + "/verify", {
+            "verifier_id": "b-verifier",
+            "replay_input_hash": task_input_fingerprint(plan["tasks"][0]),
+            "replay_output": output,
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(checked["status"], "completed")
+        self.assertTrue(checked["match"])
+        self.assertEqual(checked["output_hash"], checked["replay_output_hash"])
+        self.assertEqual(checked["verification_method"], "independent_replay_sha256")
 
     def test_inference_chat_routes_to_local_model_using_data_model(self):
         body = {

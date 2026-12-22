@@ -124,6 +124,31 @@ auditable:
 - POST /v1/cdef/runs/{run_id}/tasks/{task_id}/cancel (and POST /v1/cdef/tasks/{task_id}/cancel with `run_id` in the body) — cancel a non-terminal task and invalidate any active lease.
 - GET /v1/cdef/runs/{run_id}/runtime — inspect task states and the run's audit chain.
 
+## Independent replay verification (PR #7)
+
+A submitted result now remains `awaiting_verification` until a second, distinct ONLINE worker submits an independent replay result. The verifier must advertise both `verification.verify` and the exact task domain/operation capability; sharing only the generic verification capability is insufficient. The verification service:
+
+- Recomputes the persisted primary output's canonical SHA-256 before trusting it.
+- Binds the replay to a SHA-256 fingerprint of the exact task domain, operation, and inputs.
+- Canonicalizes the verifier's second output and compares its SHA-256 with the primary output hash.
+- Records both hashes, the input fingerprint, verifier identity, method, and decision in the per-run audit chain.
+- Marks the task `completed` only on an exact replay match. A mismatch marks it `failed` and blocks unstarted dependents.
+- Fails closed for operations without an explicit replay policy. The policy currently covers the bounded CDEF operation allowlist; new operations must be added deliberately.
+
+The verification request is sent to the existing route:
+
+```json
+{
+  "verifier_id": "independent-worker",
+  "replay_input_hash": "<sha256 of canonical {domain, operation, inputs}>",
+  "replay_output": {"result": "second independently computed result"}
+}
+```
+
+POST this body to `/v1/cdef/runs/{run_id}/tasks/{task_id}/verify`. The service compares the second output with the persisted first output; callers can calculate the input fingerprint with `verification_service.task_input_fingerprint(task)`. The verifier is responsible for independently re-running the task using the exact plan inputs before submitting its result. This remains a control-plane protocol: the Hub does not launch or dispatch the verifier, execute task code, or infer that a replay actually occurred merely because a worker submitted a payload. Worker identity is registry-level, not cryptographic attestation.
+
+A matching replay establishes exact-output reproducibility for the supplied input fingerprint. It does not establish factual truth, correctness of the underlying algorithm, trusted hardware execution, or physical measurement authenticity. Nondeterministic operations such as model inference may legitimately produce a mismatch; such a task does not become completed under this exact-match policy.
+
 A task is marked `completed` only after independent verification passes. The verifier must be a different registered ONLINE worker with a fresh heartbeat and an explicit `verification.verify` capability. Guardian policy decisions are bound to the exact worker ID; if scheduling changes that assignment, the previous approval is cleared and must be granted again. Result submission must include a canonical-output SHA-256 `outputHash` and a provenance label (`emulated`, `simulated`, `analytical`, or `measured`); mismatched hashes and unknown provenance labels are rejected. The `measured` label additionally requires a structured measured value and unit, but is not itself proof of instrument authenticity. A dependent task cannot be claimed until every dependency is completed. Expired leases can be
 reclaimed up to three total attempts; exhaustion marks the task failed. Lease tokens
 are random, returned once, and stored only as SHA-256 hashes. Claims run under a SQLite

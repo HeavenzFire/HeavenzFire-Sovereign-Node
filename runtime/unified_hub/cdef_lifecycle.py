@@ -12,6 +12,7 @@ import sqlite3
 from typing import Any
 
 from guardian import latest_decision
+from verification_service import VerificationError, verify_replay
 
 LEASE_SECONDS = 90
 MAX_ATTEMPTS = 3
@@ -369,50 +370,83 @@ def cascade_terminal_dependencies(con: sqlite3.Connection, run_id: str,
 
 
 def verify_task(con: sqlite3.Connection, run_id: str, task_id: str,
-                verifier_id: str, decision: str, evidence: dict[str, Any],
-                timestamp: int) -> dict[str, Any]:
+                verifier_id: str, replay_input_hash: str,
+                replay_output: dict[str, Any], timestamp: int) -> dict[str, Any]:
     if not isinstance(verifier_id, str) or not verifier_id.strip():
         raise LifecycleError("invalid_verifier", "verifier_id is required", 400)
-    if decision not in ("pass", "fail"):
-        raise LifecycleError("invalid_decision", "decision must be pass or fail", 400)
-    if not isinstance(evidence, dict):
-        raise LifecycleError("invalid_evidence", "evidence must be a JSON object", 400)
-    encoded = _canonical(evidence)
-    if len(encoded.encode("utf-8")) > 16384:
-        raise LifecycleError("evidence_too_large", "evidence exceeds 16384 bytes", 413)
+    if not isinstance(replay_output, dict):
+        raise LifecycleError("invalid_replay_output", "replay_output must be a JSON object", 400)
     con.execute("BEGIN IMMEDIATE")
     try:
         row = _runtime(con, run_id, task_id)
         if row["status"] != "awaiting_verification":
             raise LifecycleError("task_not_verifiable", f"Task state is {row['status']}")
-        if verifier_id.strip() == row["worker_id"]:
-            raise LifecycleError("independent_verifier_required", "Verifier must differ from executing worker", 403)
+        verifier_id = verifier_id.strip()
+        if verifier_id == row["worker_id"]:
+            raise LifecycleError("independent_verifier_required",
+                                 "Verifier must differ from executing worker", 403)
+        run = con.execute("SELECT request_json FROM cdef_runs WHERE run_id=?", (run_id,)).fetchone()
+        if not run:
+            raise LifecycleError("cdef_run_not_found", "CDEF run does not exist", 404)
+        request = json.loads(run["request_json"])
+        task = next((item for item in request.get("tasks", [])
+                     if item.get("task_id") == task_id), None)
+        if task is None:
+            raise LifecycleError("task_not_found", "Task is not part of this run", 404)
         verifier = con.execute(
             "SELECT state,heartbeat_at,capabilities_json FROM cdef_workers WHERE worker_id=?",
-            (verifier_id.strip(),),
+            (verifier_id,),
         ).fetchone()
         if not verifier or verifier["state"] != "ONLINE" or timestamp - verifier["heartbeat_at"] > 90:
             raise LifecycleError("verifier_not_live", "Verifier must be registered with a fresh heartbeat", 403)
         verifier_caps = json.loads(verifier["capabilities_json"])
-        if not any(cap.get("domain") == "verification" and "verify" in cap.get("operations", [])
-                   for cap in verifier_caps):
-            raise LifecycleError("verifier_capability_required",
-                                 "Verifier must advertise verification.verify capability", 403)
-        final_state = "completed" if decision == "pass" else "failed"
+        has_verify = any(cap.get("domain") == "verification" and "verify" in cap.get("operations", [])
+                         for cap in verifier_caps)
+        has_replay = any(cap.get("domain") == task["domain"]
+                         and task["operation"] in cap.get("operations", [])
+                         for cap in verifier_caps)
+        if not has_verify or not has_replay:
+            raise LifecycleError(
+                "verifier_capability_required",
+                "Verifier must advertise verification.verify and the task's exact domain/operation capability",
+                403,
+            )
+        try:
+            checked = verify_replay(
+                task, row["output_json"], row["output_hash"],
+                replay_input_hash, replay_output,
+            )
+        except VerificationError as exc:
+            raise LifecycleError(exc.code.lower(), str(exc), 400) from exc
+
+        final_state = "completed" if checked["decision"] == "pass" else "failed"
+        evidence_json = _canonical({
+            **checked["evidence"],
+            "verifier_id": verifier_id,
+            "verification_timestamp": timestamp,
+        })
         changed = con.execute(
             """UPDATE cdef_task_runtime SET status=?,verified_by=?,verification_json=?,
                updated_at=? WHERE run_id=? AND task_id=? AND status='awaiting_verification'""",
-            (final_state, verifier_id.strip(), encoded, timestamp, run_id, task_id),
+            (final_state, verifier_id, evidence_json, timestamp, run_id, task_id),
         )
         if changed.rowcount != 1:
             raise LifecycleError("verification_race", "Task state changed during verification")
-        audit(con, run_id, task_id, timestamp, verifier_id.strip(), "independent_verification",
-              {"decision": decision, "output_hash": row["output_hash"], "evidence": evidence})
-        if decision == "fail":
+        audit(con, run_id, task_id, timestamp, verifier_id, "independent_replay_verification",
+              {"decision": checked["decision"], "output_hash": row["output_hash"],
+               "replay_output_hash": checked["replay_output_sha256"],
+               "input_fingerprint_sha256": checked["input_fingerprint_sha256"],
+               "evidence": checked["evidence"]})
+        if final_state == "failed":
             cascade_terminal_dependencies(con, run_id, timestamp)
         con.commit()
-        return {"run_id": run_id, "task_id": task_id, "status": final_state,
-                "verified_by": verifier_id.strip(), "output_hash": row["output_hash"]}
+        return {
+            "run_id": run_id, "task_id": task_id, "status": final_state,
+            "verified_by": verifier_id, "output_hash": row["output_hash"],
+            "replay_output_hash": checked["replay_output_sha256"],
+            "input_fingerprint_sha256": checked["input_fingerprint_sha256"],
+            "match": checked["match"], "verification_method": "independent_replay_sha256",
+        }
     except Exception:
         con.rollback()
         raise

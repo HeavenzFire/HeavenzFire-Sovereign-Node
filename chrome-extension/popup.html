@@ -29,12 +29,20 @@
       <div class="actions">
         <button id="save-capture" type="button" disabled>Save capture</button>
         <button id="create-task" class="secondary" type="button" disabled>Create inert task draft</button>
+        <button id="create-cdef-plan" class="secondary" type="button" disabled>Create CDEF inference plan</button>
       </div>
       <p id="source" class="hint"></p>
     </section>
     <section aria-labelledby="analysis-heading">
       <h2 id="analysis-heading">Local analysis</h2>
-      <label for="model">Installed Ollama model</label>
+      <label for="provider">CDEF inference provider</label>
+      <select id="provider">
+        <option value="ollama">Local Ollama</option>
+        <option value="openai">Configured OpenAI API</option>
+      </select>
+      <label for="objective">CDEF plan objective</label>
+      <input id="objective" type="text" maxlength="4000" value="Analyze the selected passage and identify its key claims and uncertainties.">
+      <label for="model">Model ID (Ollama model or configured OpenAI model)</label>
       <input id="model" type="text" value="qwen2.5:0.5b" maxlength="200">
       <label for="question">Analysis question</label>
       <textarea id="question" rows="3" maxlength="4000">Summarize the passage, identify its key claims, and note uncertainties.</textarea>

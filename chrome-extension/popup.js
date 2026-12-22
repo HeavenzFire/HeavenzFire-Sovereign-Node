@@ -6,8 +6,9 @@ const byId = id => document.getElementById(id);
 const ui = {
   token: byId('token'), status: byId('status'), selection: byId('selection'),
   source: byId('source'), model: byId('model'), question: byId('question'),
+  provider: byId('provider'), objective: byId('objective'),
   analysis: byId('analysis'), saveCapture: byId('save-capture'),
-  createTask: byId('create-task')
+  createTask: byId('create-task'), createCdefPlan: byId('create-cdef-plan')
 };
 let pendingCapture = null;
 let savedCaptureId = null;
@@ -50,6 +51,7 @@ async function readSelection() {
   setStatus('Reading the current selection from the active tab…');
   ui.saveCapture.disabled = true;
   ui.createTask.disabled = true;
+  ui.createCdefPlan.disabled = true;
   pendingCapture = null;
   savedCaptureId = null;
   const tab = await activeTab();
@@ -88,6 +90,7 @@ async function saveCapture() {
   });
   savedCaptureId = payload.capture_id;
   ui.createTask.disabled = false;
+  ui.createCdefPlan.disabled = false;
   setStatus('Saved locally. SHA-256: ' + payload.content_sha256);
 }
 
@@ -98,6 +101,24 @@ async function createTaskDraft() {
     method: 'POST', body: JSON.stringify({})
   });
   setStatus('Task draft ' + payload.task.id + ' created. Approval required; execution remains disabled.');
+}
+
+async function createCdefPlan() {
+  if (!savedCaptureId) throw new Error('Save a capture before creating a CDEF plan.');
+  const provider = ui.provider.value;
+  const model = ui.model.value.trim();
+  const objective = ui.objective.value.trim();
+  const question = ui.question.value.trim();
+  if (!model) throw new Error('Enter a model ID.');
+  if (!objective) throw new Error('Enter a CDEF plan objective.');
+  if (!question) throw new Error('Enter an analysis question.');
+  if (!window.confirm('Create a CDEF inference plan from this saved capture? The plan will be validated and persisted only. No worker will be scheduled or executed.')) return;
+  const runId = 'browser-' + crypto.randomUUID().replace(/-/g, '');
+  const payload = await api('/v1/browser/captures/' + encodeURIComponent(savedCaptureId) + '/cdef', {
+    method: 'POST',
+    body: JSON.stringify({ run_id: runId, objective, provider, model, question })
+  });
+  setStatus('CDEF plan ' + payload.run_id + ' validated and persisted. No worker was scheduled or dispatched.');
 }
 
 async function analyzeLatest() {
@@ -160,5 +181,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   onClick('read-selection', readSelection);
   onClick('save-capture', saveCapture);
   onClick('create-task', createTaskDraft);
+  onClick('create-cdef-plan', createCdefPlan);
   onClick('analyze-latest', analyzeLatest);
+  ui.selection.addEventListener('input', () => {
+    if (savedCaptureId) {
+      savedCaptureId = null;
+      ui.createTask.disabled = true;
+      ui.createCdefPlan.disabled = true;
+      setStatus('Selection changed. Save the revised capture before creating a task or CDEF plan.');
+    }
+  });
 });

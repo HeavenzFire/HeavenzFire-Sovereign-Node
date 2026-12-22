@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0.0",
+  "description": "Shared Python/CommonJS/browser glyph codec conformance vector",
+  "original_json": "{ \"task_id\" : \"alpha\", \"status\":\"completed\", \"n\": 1, \"unicode\":\"𓂀\" }\n",
+  "state": "completed",
+  "event": "task_completed",
+  "expected_state_glyph": "𓆣",
+  "expected_event_glyph": "𓆑",
+  "expected_sha256": "d5cd20ae1348709871fa5c2c6b044599ac1cbfa0cab4225a59410761eb48041b"
+}

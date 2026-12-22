@@ -20,6 +20,10 @@ _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 class ContractError(ValueError):
     """Raised when an execution request violates the CDEF contract."""
 
+    def __init__(self, message: str, code: str = "INVALID_CONTRACT"):
+        super().__init__(message)
+        self.code = code
+
 
 def canonical_json(value: Any) -> bytes:
     """Serialize JSON data deterministically; reject NaN and non-JSON values."""
@@ -81,7 +85,7 @@ def _topological_order(tasks: list[dict[str, Any]]) -> list[str]:
 
     if len(ordered) != len(tasks):
         cyclic = sorted(task_id for task_id, degree in indegree.items() if degree > 0)
-        raise ContractError(f"dependency cycle detected involving: {', '.join(cyclic)}")
+        raise ContractError(f"DAG_CYCLE: dependency cycle detected involving: {', '.join(cyclic)}", code="DAG_CYCLE")
     return ordered
 
 

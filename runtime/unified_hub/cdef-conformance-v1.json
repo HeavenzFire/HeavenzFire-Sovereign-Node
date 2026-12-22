@@ -1,0 +1,324 @@
+{
+  "schema_version": "1.0.0",
+  "clock": {
+    "registered_at": 1000,
+    "suspect_after_seconds": 90,
+    "offline_after_seconds": 180
+  },
+  "workers": [
+    {
+      "worker_id": "worker-z",
+      "domains": [
+        "quantum"
+      ],
+      "operations": [
+        "bell-ghz",
+        "verify"
+      ],
+      "max_concurrency": 2
+    },
+    {
+      "worker_id": "worker-a",
+      "domains": [
+        "quantum"
+      ],
+      "operations": [
+        "bell-ghz"
+      ],
+      "max_concurrency": 2
+    },
+    {
+      "worker_id": "worker-v",
+      "domains": [
+        "verification"
+      ],
+      "operations": [
+        "verify"
+      ],
+      "max_concurrency": 2
+    }
+  ],
+  "capability_queries": [
+    {
+      "domain": "quantum",
+      "operation": "bell-ghz",
+      "required": [],
+      "expected": [
+        "worker-a",
+        "worker-z"
+      ]
+    },
+    {
+      "domain": "quantum",
+      "operation": "verify",
+      "required": [],
+      "expected": [
+        "worker-z"
+      ]
+    },
+    {
+      "domain": "verification",
+      "operation": "verify",
+      "required": [],
+      "expected": [
+        "worker-v"
+      ]
+    },
+    {
+      "domain": "quantum",
+      "operation": "bell-ghz",
+      "required": [
+        "verify"
+      ],
+      "expected": [
+        "worker-z"
+      ]
+    },
+    {
+      "domain": "quantum",
+      "operation": "laplace-div",
+      "required": [],
+      "expected": []
+    }
+  ],
+  "liveness": [
+    {
+      "age_seconds": 0,
+      "expected": "ONLINE"
+    },
+    {
+      "age_seconds": 90,
+      "expected": "ONLINE"
+    },
+    {
+      "age_seconds": 91,
+      "expected": "SUSPECT"
+    },
+    {
+      "age_seconds": 180,
+      "expected": "SUSPECT"
+    },
+    {
+      "age_seconds": 181,
+      "expected": "OFFLINE"
+    }
+  ],
+  "guardian_cases": [
+    {
+      "name": "valid_allowlisted_task",
+      "task": {
+        "task_id": "t1",
+        "domain": "quantum",
+        "operation": "bell-ghz",
+        "inputs": {}
+      },
+      "worker_state": "ONLINE",
+      "expected_allowed": true,
+      "expected_reason": "GUARDIAN_APPROVED"
+    },
+    {
+      "name": "non_allowlisted_operation",
+      "task": {
+        "task_id": "t2",
+        "domain": "quantum",
+        "operation": "shell.exec",
+        "inputs": {}
+      },
+      "worker_state": "ONLINE",
+      "expected_allowed": false,
+      "expected_reason": "OPERATION_NOT_ALLOWLISTED"
+    },
+    {
+      "name": "model_output_command_promotion",
+      "task": {
+        "task_id": "t3",
+        "domain": "quantum",
+        "operation": "bell-ghz",
+        "exec_as_command": true,
+        "inputs": {}
+      },
+      "worker_state": "ONLINE",
+      "expected_allowed": false,
+      "expected_reason": "MODEL_OUTPUT_CANNOT_BE_COMMAND"
+    },
+    {
+      "name": "energy_claim_without_measurement",
+      "task": {
+        "task_id": "t4",
+        "domain": "energy",
+        "operation": "verify",
+        "energy_claimed": true,
+        "inputs": {}
+      },
+      "worker_state": "ONLINE",
+      "expected_allowed": false,
+      "expected_reason": "ENERGY_CLAIM_WITHOUT_MEASUREMENT"
+    },
+    {
+      "name": "inference_requires_model",
+      "task": {
+        "task_id": "t5",
+        "domain": "inference",
+        "operation": "inference.chat",
+        "inputs": {}
+      },
+      "worker_state": "ONLINE",
+      "expected_allowed": false,
+      "expected_reason": "INFERENCE_MODEL_REQUIRED"
+    },
+    {
+      "name": "offline_worker_denied",
+      "task": {
+        "task_id": "t6",
+        "domain": "quantum",
+        "operation": "bell-ghz",
+        "inputs": {}
+      },
+      "worker_state": "OFFLINE",
+      "expected_allowed": false,
+      "expected_reason": "UNKNOWN_WORKER"
+    }
+  ],
+  "dag_cases": [
+    {
+      "name": "stable_multi_branch_order",
+      "tasks": [
+        {
+          "task_id": "z",
+          "dependencies": [
+            "b"
+          ]
+        },
+        {
+          "task_id": "b",
+          "dependencies": []
+        },
+        {
+          "task_id": "a",
+          "dependencies": []
+        }
+      ],
+      "expected_order": [
+        "a",
+        "b",
+        "z"
+      ]
+    },
+    {
+      "name": "stable_deep_dependency_order",
+      "tasks": [
+        {
+          "task_id": "leaf",
+          "dependencies": [
+            "middle"
+          ]
+        },
+        {
+          "task_id": "root",
+          "dependencies": []
+        },
+        {
+          "task_id": "middle",
+          "dependencies": [
+            "root"
+          ]
+        }
+      ],
+      "expected_order": [
+        "root",
+        "middle",
+        "leaf"
+      ]
+    },
+    {
+      "name": "cycle_rejected",
+      "tasks": [
+        {
+          "task_id": "cycle-a",
+          "dependencies": [
+            "cycle-b"
+          ]
+        },
+        {
+          "task_id": "cycle-b",
+          "dependencies": [
+            "cycle-a"
+          ]
+        }
+      ],
+      "expected_error": "DAG_CYCLE"
+    }
+  ],
+  "worker_capacity_cases": [
+    {
+      "name": "default_capacity",
+      "worker_id": "capacity-default",
+      "input": {},
+      "expected_valid": true,
+      "expected": 1
+    },
+    {
+      "name": "minimum_capacity",
+      "worker_id": "capacity-min",
+      "input": {
+        "max_concurrency": 1
+      },
+      "expected_valid": true,
+      "expected": 1
+    },
+    {
+      "name": "maximum_capacity",
+      "worker_id": "capacity-max",
+      "input": {
+        "max_concurrency": 64
+      },
+      "expected_valid": true,
+      "expected": 64
+    },
+    {
+      "name": "reject_zero_capacity",
+      "worker_id": "capacity-zero",
+      "input": {
+        "max_concurrency": 0
+      },
+      "expected_valid": false,
+      "error": "INVALID_WORKER"
+    },
+    {
+      "name": "reject_capacity_over_limit",
+      "worker_id": "capacity-over",
+      "input": {
+        "max_concurrency": 65
+      },
+      "expected_valid": false,
+      "error": "INVALID_WORKER"
+    },
+    {
+      "name": "reject_boolean_capacity",
+      "worker_id": "capacity-bool",
+      "input": {
+        "max_concurrency": true
+      },
+      "expected_valid": false,
+      "error": "INVALID_WORKER"
+    }
+  ],
+  "capacity_scheduling_cases": [
+    {
+      "name": "worker_capacity_is_not_exceeded",
+      "worker": {
+        "worker_id": "capacity-scheduler",
+        "domain": "quantum",
+        "operation": "bell-ghz",
+        "max_concurrency": 2
+      },
+      "tasks": [
+        "capacity-task-a",
+        "capacity-task-b",
+        "capacity-task-c"
+      ],
+      "expected_assigned_count": 2,
+      "expected_unassigned_count": 1
+    }
+  ]
+}

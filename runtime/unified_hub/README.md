@@ -1,18 +1,20 @@
-# HeavenzFire Unified Hub — starter runtime
+# HeavenzFire Unified Hub — local-first runtime
 
-This directory is the first implementation slice of the local-first automation/connector hub.
+This directory contains the local control plane and the first Cross-Domain Execution Fabric (CDEF) integration slice.
 
-## Current capability (verified from source, not live-run here)
+## Current capability
 
-- Python standard library only.
+- Python standard library only for the HTTP service and SQLite ledger.
 - Loopback-only HTTP listener by default (127.0.0.1:8765).
 - Durable SQLite task and event ledger (WAL + FULL synchronous commits).
-- Task enqueue, inspect, list, event history, explicit cancel, and checkpoint-preserving resume request.
-- Connector registry currently lists mock plus unconfigured GitHub, PowerShell, Gemini, and browser adapters.
+- Legacy task enqueue, inspect, list, event history, explicit cancel, and checkpoint-preserving resume request.
+- CDEF v1.0.0 request validation with canonical JSON SHA-256 input hashing.
+- Deterministic topological ordering and rejection of duplicate task IDs, duplicate dependencies, unknown dependencies, self-dependencies, and dependency cycles.
+- Persisted CDEF plan records with list/detail endpoints.
 - Optional bearer token via HF_HUB_TOKEN.
-- Explicitly does not execute tasks yet. It records tasks for the next implementation phase. The /health response exposes execution_enabled: false.
+- No arbitrary task execution or worker dispatch is enabled. CDEF submissions are validated and persisted as plans only.
 
-## Run on Windows PowerShell 5.1
+## Run on Windows PowerShell
 
 From a checked-out copy of this repository:
 
@@ -24,30 +26,66 @@ From a checked-out copy of this repository:
     $env:HF_HUB_TOKEN = [guid]::NewGuid().ToString('N')
     python .\server.py
 
-In a second PowerShell window, use the configured token:
+In a second PowerShell window:
 
     $token = 'PASTE_THE_TOKEN_FROM_THE_SERVER_WINDOW'
+    $headers = @{ Authorization = "Bearer $token" }
     Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8765/health'
-    Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8765/v1/connectors' -Headers @{ Authorization = "Bearer $token" }
-    $task = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/tasks' -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body (@{ prompt = 'Demonstration task; do not execute'; connector = 'mock' } | ConvertTo-Json)
-    $task
-    Invoke-RestMethod -Method Get -Uri ("http://127.0.0.1:8765/v1/tasks/" + $task.id) -Headers @{ Authorization = "Bearer $token" }
+    Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8765/v1/connectors' -Headers $headers
 
-## Endpoints
+## Submit a CDEF plan
+
+    $plan = @{
+      schema_version = '1.0.0'
+      run_id = 'demo-run-001'
+      objective = 'Run a validated dependency plan'
+      tasks = @(
+        @{
+          task_id = 'prepare'
+          domain = 'classical'
+          operation = 'prepare'
+          inputs = @{ value = 7 }
+          dependencies = @()
+          verification_profile = 'exact'
+        },
+        @{
+          task_id = 'verify'
+          domain = 'verification'
+          operation = 'check'
+          inputs = @{}
+          dependencies = @('prepare')
+          verification_profile = 'independent'
+        }
+      )
+    }
+    $created = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/v1/cdef/runs' -Headers $headers -ContentType 'application/json' -Body ($plan | ConvertTo-Json -Depth 20)
+    $created
+    Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8765/v1/cdef/runs' -Headers $headers
+    Invoke-RestMethod -Method Get -Uri ("http://127.0.0.1:8765/v1/cdef/runs/" + $created.run_id) -Headers $headers
+
+## CDEF endpoints
+
+- POST /v1/cdef/runs — validate and persist a CDEF plan.
+- GET /v1/cdef/runs — list the latest 100 plans.
+- GET /v1/cdef/runs/{run_id} — retrieve the plan and its validated metadata.
+
+## Existing endpoints
 
 - GET /health — local service health; no secrets returned.
 - GET /v1/connectors — connector registry.
-- GET /v1/tasks — latest 100 tasks.
+- GET /v1/tasks — latest 100 legacy tasks.
 - GET /v1/tasks/{id} — task and events.
 - GET /v1/events?task_id={id} — event timeline.
-- POST /v1/tasks — persist a task as queued.
+- POST /v1/tasks — persist a legacy task as queued.
 - POST /v1/tasks/{id}/resume — re-queue eligible interrupted tasks.
 - POST /v1/tasks/{id}/cancel — record an explicit cancel event.
 
-## Important limitations
+## Important limitations and security boundary
 
 - Do not expose this service to the public internet. The starter refuses non-loopback bind addresses.
-- This is not yet a ChatGPT plugin and is not yet a production OpenAPI service. A plugin/API facade can be added only after the runtime is deployed behind an authenticated endpoint reachable by the plugin host.
-- Connector entries are metadata only until their adapters are implemented and tested.
-- There is no worker/executor in this initial slice. Tasks remain queued; no local shell, GitHub write, browser, or model operation is performed.
-- Before enabling execution: add strict request schemas, CSRF/origin strategy if a browser UI is added, credential-store integration, rate limiting, bounded worker lifecycle, idempotency, structured redaction, tests, and a security review.
+- The browser must not receive model/provider secrets. Browser clients should call a local authenticated bridge, not hosted model APIs directly.
+- This is not yet a ChatGPT plugin or production OpenAPI service.
+- Connector entries are metadata until their adapters are implemented and tested.
+- Legacy tasks remain queued. CDEF plans are persisted but not scheduled or dispatched yet.
+- Successful validation is not Guardian authorization, worker execution, or independent verification.
+- Before enabling execution: implement a bounded worker lifecycle, capability allowlists, idempotency, cancellation, checkpoint recovery, Guardian approval, output verification, structured redaction, rate limiting, and security review.

@@ -23,6 +23,7 @@ if str(UIM_ROOT) not in __import__("sys").path:
     __import__("sys").path.insert(0, str(UIM_ROOT))
 from ollama_adapter import OllamaAdapter, OllamaError
 from openai_adapter import OpenAIAdapter, OpenAIAdapterError
+from contracts import ContractError, validate_execution_request
 
 DB_PATH = Path(os.environ.get("HF_HUB_DB", str(ROOT / "hub.sqlite3")))
 HOST = os.environ.get("HF_HUB_HOST", "127.0.0.1")
@@ -39,7 +40,7 @@ CONNECTORS = [
     {"id": "powershell", "state": "not_configured", "capabilities": ["allowlisted_local_command"]},
     {"id": "gemini", "state": "not_configured", "capabilities": ["model_request"]},
     {"id": "browser", "state": "not_configured", "capabilities": ["approved_browser_task"]},
-]
+}
 
 
 def now() -> int:
@@ -64,6 +65,12 @@ def db() -> sqlite3.Connection:
       at INTEGER NOT NULL, event TEXT NOT NULL, details TEXT NOT NULL DEFAULT '{}',
       FOREIGN KEY(task_id) REFERENCES tasks(id)
     );
+    CREATE TABLE IF NOT EXISTS cdef_runs (
+      run_id TEXT PRIMARY KEY, objective TEXT NOT NULL, schema_version TEXT NOT NULL,
+      input_hash TEXT NOT NULL, task_count INTEGER NOT NULL,
+      topological_order TEXT NOT NULL, request_json TEXT NOT NULL,
+      status TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
     """)
     con.commit()
     return con
@@ -82,8 +89,22 @@ def task_dict(row: sqlite3.Row) -> dict:
     return d
 
 
+def cdef_run_dict(row: sqlite3.Row) -> dict:
+    return {
+        "run_id": row["run_id"],
+        "objective": row["objective"],
+        "schema_version": row["schema_version"],
+        "input_hash": row["input_hash"],
+        "task_count": row["task_count"],
+        "topological_order": json.loads(row["topological_order"]),
+        "status": row["status"],
+        "created_at": row["created_at"],
+        "execution_enabled": False,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "HeavenzFireUnifiedHub/0.1"
+    server_version = "HeavenzFireUnifiedHub/0.2"
 
     def log_message(self, fmt, *args):
         # Avoid logging request bodies, tokens, or prompt content.
@@ -101,8 +122,8 @@ class Handler(BaseHTTPRequestHandler):
     def read_json(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length < 1 or length > 65536:
-                raise ValueError("body must be 1..65536 bytes")
+            if length < 1 or length > 1_048_576:
+                raise ValueError("body must be 1..1048576 bytes")
             obj = json.loads(self.rfile.read(length))
             if not isinstance(obj, dict):
                 raise ValueError("JSON object required")
@@ -122,7 +143,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/health":
             return self.send_json(200, {
-                "service": "heavenzfire-unified-hub", "version": "0.1",
+                "service": "heavenzfire-unified-hub", "version": "0.2",
                 "storage": "sqlite", "host": HOST, "authenticated_mode": bool(TOKEN),
                 "execution_enabled": False,
             })
@@ -173,7 +194,21 @@ class Handler(BaseHTTPRequestHandler):
             with db() as con:
                 rows = con.execute("SELECT * FROM tasks ORDER BY created_at DESC LIMIT 100").fetchall()
             return self.send_json(200, {"tasks": [task_dict(r) for r in rows]})
+        if parsed.path == "/v1/cdef/runs":
+            with db() as con:
+                rows = con.execute(
+                    "SELECT * FROM cdef_runs ORDER BY created_at DESC LIMIT 100"
+                ).fetchall()
+            return self.send_json(200, {"runs": [cdef_run_dict(r) for r in rows]})
         parts = parsed.path.strip("/").split("/")
+        if len(parts) == 4 and parts[:3] == ["v1", "cdef", "runs"]:
+            with db() as con:
+                row = con.execute("SELECT * FROM cdef_runs WHERE run_id=?", (parts[3],)).fetchone()
+            if not row:
+                return self.send_json(404, {"error": "cdef_run_not_found"})
+            result = cdef_run_dict(row)
+            result["request"] = json.loads(row["request_json"])
+            return self.send_json(200, result)
         if len(parts) == 3 and parts[:2] == ["v1", "tasks"]:
             with db() as con:
                 row = con.execute("SELECT * FROM tasks WHERE id=?", (parts[2],)).fetchone()
@@ -200,6 +235,34 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             return self.send_json(400, {"error": str(exc)})
         path = urlparse(self.path).path
+        if path == "/v1/cdef/runs":
+            try:
+                validated = validate_execution_request(body)
+            except ContractError as exc:
+                return self.send_json(400, {"error": "invalid_cdef_request", "detail": str(exc)})
+            try:
+                with db() as con:
+                    con.execute(
+                        """INSERT INTO cdef_runs(
+                            run_id,objective,schema_version,input_hash,task_count,
+                            topological_order,request_json,status,created_at
+                        ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                        (
+                            validated["run_id"], body["objective"].strip(),
+                            validated["schema_version"], validated["input_hash"],
+                            validated["task_count"],
+                            json.dumps(validated["topological_order"], separators=(",", ":")),
+                            json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False),
+                            "validated", now(),
+                        ),
+                    )
+                    con.commit()
+            except sqlite3.IntegrityError:
+                return self.send_json(409, {"error": "cdef_run_already_exists", "run_id": validated["run_id"]})
+            return self.send_json(201, {
+                **validated, "status": "validated",
+                "message": "Plan persisted; no worker was dispatched.",
+            })
         if path == "/v1/uim/openai/chat":
             messages = body.get("messages")
             try:
@@ -288,7 +351,7 @@ def main():
     httpd = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"HeavenzFire Unified Hub listening on http://{HOST}:{PORT}")
     print(f"SQLite ledger: {DB_PATH}")
-    print("Execution is intentionally disabled; queued tasks are persisted but not run.")
+    print("Execution is intentionally disabled; CDEF plans are validated and persisted, not dispatched.")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

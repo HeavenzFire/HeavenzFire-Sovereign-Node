@@ -1,0 +1,34 @@
+ :root {
+  color-scheme: dark; font-family: Segoe UI, system-ui, sans-serif;
+  background: #111827; color: #e5e7eb;
+}
+* { box-sizing: border-box; }
+body { width: 380px; margin: 0; background: #111827; }
+main { padding: 16px; display: grid; gap: 16px; }
+header { border-bottom: 1px solid #374151; padding-bottom: 10px; }
+h1 { font-size: 19px; margin: 0; letter-spacing: .02em; }
+h2 { font-size: 14px; margin: 0 0 10px; color: #f9fafb; }
+p { margin: 8px 0; }
+.subhead, .hint, footer { color: #9ca3af; font-size: 11px; line-height: 1.45; }
+section { display: grid; gap: 8px; }
+label { font-size: 12px; color: #d1d5db; }
+input, textarea {
+  width: 100%; border: 1px solid #4b5563; border-radius: 6px;
+  background: #1f2937; color: #f9fafb; padding: 8px; font: inherit; font-size: 12px;
+}
+textarea { resize: vertical; line-height: 1.45; }
+button {
+  border: 1px solid #60a5fa; border-radius: 6px; padding: 8px 10px;
+  color: #07111f; background: #93c5fd; font-weight: 600; cursor: pointer; font-size: 12px;
+}
+button.secondary { color: #e5e7eb; background: #374151; border-color: #6b7280; }
+button:disabled { opacity: .4; cursor: not-allowed; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#status { min-height: 28px; color: #bfdbfe; font-size: 12px; }
+#source { overflow-wrap: anywhere; }
+#analysis {
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px;
+  overflow: auto; margin: 0; padding: 8px; border-radius: 6px;
+  background: #030712; color: #d1d5db; font-size: 11px;
+}
+footer { border-top: 1px solid #374151; padding-top: 8px; }

@@ -15,6 +15,7 @@ This directory contains the local control plane and the first Cross-Domain Execu
 - Deterministic capability matching and persisted proposals; only allowlisted operations are eligible, Guardian decisions are fail-closed, and blocked dependencies cascade.
 - Guardian-gated task lifecycle with live-worker checks, 90-second leases, three-attempt retry ceiling, SHA-256-checked outputs with explicit provenance, independent verification, cancellation, and per-run hash-chained audit events.
 - Optional bearer token via HF_HUB_TOKEN.
+- Tokenless loopback mode validates the configured HF_HUB_ORIGIN against both the request Origin (when present) and Host authority; set HF_HUB_ORIGIN when changing the Hub host or port.
 - No arbitrary task execution or worker dispatch is enabled. Workers claim only Guardian-approved assignments and submit bounded structured results; a separate verifier must attest before a task becomes completed.
 
 ## Run on Windows PowerShell
@@ -24,6 +25,7 @@ From a checked-out copy of this repository:
     Set-Location .\runtime\unified_hub
     $env:HF_HUB_HOST = '127.0.0.1'
     $env:HF_HUB_PORT = '8765'
+    $env:HF_HUB_ORIGIN = 'http://127.0.0.1:8765'
     # Optional for local development; if set, clients must send Authorization: Bearer <token>.
     # Do not commit the token or place it in prompts.
     $env:HF_HUB_TOKEN = [guid]::NewGuid().ToString('N')

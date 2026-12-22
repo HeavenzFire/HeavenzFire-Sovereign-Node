@@ -48,11 +48,14 @@ class CdefHubRouteTests(unittest.TestCase):
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
         self.base = "http://127.0.0.1:%s" % self.httpd.server_address[1]
+        self.origin_patch = patch.object(server, "HUB_ORIGIN", self.base)
+        self.origin_patch.start()
 
     def tearDown(self):
         self.httpd.shutdown()
         self.httpd.server_close()
         self.thread.join(timeout=2)
+        self.origin_patch.stop()
         self.db_patch.stop()
         self.temp.cleanup()
 
@@ -90,6 +93,24 @@ class CdefHubRouteTests(unittest.TestCase):
             headers={
                 "Content-Type": "application/json",
                 "Origin": "http://attacker.example",
+                "Host": "attacker.example",
+            },
+        )
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(req, timeout=2)
+        self.assertEqual(denied.exception.code, 401)
+        status, listing = self.request("GET", "/v1/cdef/workers")
+        self.assertEqual(status, 200)
+        self.assertEqual(listing["workers"], [])
+
+    def test_tokenless_loopback_rejects_unexpected_host_even_with_expected_origin(self):
+        payload = json.dumps({"worker_id": "host-mismatch-worker", "capabilities": [
+            {"domain": "quantum", "operations": ["bell-ghz"]}]}).encode("utf-8")
+        req = Request(
+            self.base + "/v1/cdef/workers/register", data=payload, method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Origin": self.base,
                 "Host": "attacker.example",
             },
         )
